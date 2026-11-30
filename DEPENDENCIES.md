@@ -3,6 +3,7 @@
 ## Required CLI & System Tools
 - **Git** — Version control, branch workflow, and commit history.
 - **Inkscape (CLI)** — Vectorization of raw brand artwork (`data/raw/brand/`) into transparent `.svg` files (`data/processed/brand/` -> `public/assets/brand/`).
+- **FFmpeg (CLI)** — Decode raw mascot images for the Inkscape SVG fallback and transparent-background processing.
 - **Python 3** — Pipeline helpers (`infra/`) and validation tests (`evals/tests/`).
 - **OpenCode CLI** — Agentic coding assistant and repository workflow runner.
 
