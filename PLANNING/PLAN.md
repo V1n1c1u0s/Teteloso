@@ -1,0 +1,23 @@
+# Execution Plan — teteloso
+
+## Objective
+Build **teteloso**, a high-performance local-first desktop productivity application using **Tauri (Rust)**, **Next.js (TypeScript)**, and **Clean Architecture**, with a dark sci-fi UI in `pt-BR`.
+
+## Phases & Milestones
+
+### Phase 1: AI Workflow, Brand Assets & Vector Pipeline
+- Establish AI workflow files (`AGENTS.md`, `prompts/system/teteloso-architect.md`, `prompts/tasks/`), tracking docs (`DEPENDENCIES.md`, `PICKUP.md`, `PLANNING/`), and Git conventions (**GitHub Flow** + **Conventional Commits**).
+- Place raw assets in `data/raw/brand/` and `data/raw/ui/`.
+- Build the Inkscape CLI vectorization pipeline under `infra/brand/` to generate transparent `.svg` brand assets in `data/processed/brand/` and sync runtime assets to `public/assets/brand/`.
+- Add automated validation checks in `evals/tests/` and log results in `evals/scorecards/`.
+
+### Phase 2: Core Architecture & Encrypted Local Persistence (Rust)
+- Implement pure domain entities, value objects, errors, and business rules in `src-tauri/src/domain/` without Tauri or database coupling.
+- Define application use cases and repository/telemetry traits in `src-tauri/src/application/`.
+- Implement encrypted SQLite persistence (migration `v1`), system health/backup telemetry, and thin `#[tauri::command]` adapters in `src-tauri/src/infrastructure/` and `src-tauri/src/interfaces/`.
+- Cover domain rules with unit tests and encrypted SQLite behavior with integration tests.
+
+### Phase 3: Decoupled Dashboard & Desktop Integration (Next.js + Tauri)
+- Define TypeScript DTO contracts and gateway/repository abstractions (with automatic in-memory fallback outside Tauri).
+- Build the dashboard UI matching `data/raw/ui/teteloso-interface.png`: fixed sidebar, `Status do Sistema` card, topbar with `CTRL + K` global search, 4 KPI cards, task performance chart + completion gauge, calendar + upcoming tasks, filterable tasks overview, category donut chart, and notifications panel.
+- Run E2E tests across core workflows and package desktop builds (`v0.1.0` tag).
