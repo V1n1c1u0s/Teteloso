@@ -1,0 +1,17 @@
+# DEPENDENCIES.md — teteloso
+
+## Required CLI & System Tools
+- **Git** — Version control, branch workflow, and commit history.
+- **Inkscape (CLI)** — Vectorization of raw brand artwork (`data/raw/brand/`) into transparent `.svg` files (`data/processed/brand/` -> `public/assets/brand/`).
+- **Python 3** — Pipeline helpers (`infra/`) and validation tests (`evals/tests/`).
+- **OpenCode CLI** — Agentic coding assistant and repository workflow runner.
+
+## Application Stack (Tauri + Rust + Next.js)
+- **Rust & Cargo** — Desktop backend, domain/application layers, Tauri commands, and tests (`src-tauri/`).
+- **Tauri CLI** — Desktop runtime integration, dev runner, and production bundling.
+- **Node.js & npm/pnpm** — Frontend tooling and build scripts (`src/`).
+- **Next.js & TypeScript** — Desktop dashboard UI (`pt-BR`), typed DTOs, and component layer.
+- **Encrypted SQLite** — Local-first persistence with versioned migrations (`v1+`) and startup key validation.
+
+## Optional / Operational Tools
+- **GPG / SSH Key (e.g., YubiKey)** — Commit signing and Git authentication.
