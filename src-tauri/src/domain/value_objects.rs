@@ -1,0 +1,44 @@
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgressPercentage(u8);
+
+impl ProgressPercentage {
+    pub fn new(value: u8) -> Result<Self, DomainError> {
+        if value <= 100 {
+            Ok(Self(value))
+        } else {
+            Err(DomainError::InvalidProgress(value))
+        }
+    }
+
+    pub fn value(self) -> u8 {
+        self.0
+    }
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum DomainError {
+    #[error("progress must be between 0 and 100, received {0}")]
+    InvalidProgress(u8),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DomainError, ProgressPercentage};
+
+    #[test]
+    fn accepts_progress_boundaries() {
+        assert_eq!(ProgressPercentage::new(0).unwrap().value(), 0);
+        assert_eq!(ProgressPercentage::new(100).unwrap().value(), 100);
+    }
+
+    #[test]
+    fn rejects_progress_above_one_hundred() {
+        assert_eq!(
+            ProgressPercentage::new(101),
+            Err(DomainError::InvalidProgress(101))
+        );
+    }
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "teteloso",
+  "version": "0.1.0",
+  "identifier": "com.teteloso.desktop",
+  "build": {
+    "beforeDevCommand": "npm --prefix ../src run dev",
+    "devUrl": "http://localhost:3000",
+    "beforeBuildCommand": "npm --prefix ../src run build",
+    "frontendDist": "../src/out"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "teteloso",
+        "width": 1440,
+        "height": 960,
+        "minWidth": 1024,
+        "minHeight": 720
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": ["icons/icon.png"],
+    "targets": "all",
+    "category": "Productivity"
+  }
+}
