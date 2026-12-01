@@ -5,12 +5,14 @@
 - [x] **Register dependencies in `DEPENDENCIES.md`** — Document the pipeline CLI tools (Inkscape and FFmpeg) and application stack prerequisites.
 - [x] **Build Inkscape CLI vectorization pipeline (`infra/brand/`)** — Convert the flame-free mascot, flame-bearing mascot, and `teteloso` lockup into transparent SVGs in `data/processed/brand/` and sync them to `public/assets/brand/`; outputs are raster-backed because this Inkscape CLI setup did not provide usable multi-color path tracing.
 - [x] **Add SVG validation and scorecard (`evals/`)** — Validate all three processed/public brand SVGs and record the pipeline result in `evals/scorecards/`.
-- [ ] **Scaffold dashboard & core architecture (`Task 01`)** — Create Clean Architecture layout in `src-tauri/src/` and `src/`, SQL migration `v1`, and initial dashboard widgets.
+- [x] **Scaffold dashboard & core architecture (`Task 01`)** — Added Rust and TypeScript Clean Architecture foundations, DTO/gateway contracts with browser in-memory fallback, SQLCipher migration `v1`, dashboard shell/widgets, `CTRL + K` search, and starter tests. Persistence/use-case wiring is still pending.
 
 ## Next
 - [ ] **Register agent skill/tool (`agents/`)** — Wrap the `infra/brand/` vectorization workflow for repeatable agent execution.
 - [ ] **Add domain evaluation tests (`evals/`)** — Cover domain business rules and record results in `evals/scorecards/`.
-- [ ] **Implement `CTRL + K` global search & notifications flow** — Connect search modal and *"Marcar todas como lidas"* action to application use cases.
+- [ ] **Connect dashboard to application services** — Replace seeded Tauri dashboard data with Rust use cases and encrypted SQLite repositories.
+- [ ] **Add secure key management and persistence tests** — Acquire the SQLCipher key from OS-backed storage and verify migrations, invalid keys, and backup behavior.
+- [ ] **Add E2E coverage and packaging checks** — Verify dashboard interactions and Tauri desktop build.
 
 ## Later
 - [ ] **Local backup & key-management polish** — Refine backup timestamp telemetry and invalid-key error handling.
