@@ -1,0 +1,43 @@
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.secret
+*.credentials
+*.database-key
+*.db-key
+*.keyring
+*.keychain
+*.keychain-db
+*.pem
+*.p12
+*.pfx
+*.key
+
+# Local databases and SQLite sidecar/journal files
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite-*
+*.sqlite3-*
+*.db-*
+
+# JavaScript / Next.js
+node_modules/
+src/.next/
+src/out/
+src/coverage/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Rust / Tauri build output
+src-tauri/target/
+
+# Operating systems and local editors
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+*.swo

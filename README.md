@@ -1,25 +1,60 @@
-# teteloso
+<p align="center">
+  <img src="public/assets/brand/brand-lockup-teteloso.svg" alt="teteloso — productivity, in focus" width="420" />
+</p>
 
-**teteloso** is a local-first productivity dashboard built with Next.js, TypeScript, Rust, and Tauri. The initial dashboard is in Brazilian Portuguese (`pt-BR`).
+<h1 align="center">Your work, in focus.</h1>
 
-> **Scaffold status:** Browser mode uses seeded in-memory data. The Tauri shell currently exposes a system-health command, while encrypted SQLite and migration `v1` are scaffolded but are not yet connected to dashboard reads/writes. Secure database-key management is not implemented, so no database key or environment variable is needed to run the current scaffold.
+<p align="center">
+  A local-first productivity dashboard for seeing what matters, tracking progress, and keeping your day moving.
+  <br />Built with Tauri, Rust, Next.js, and TypeScript. Interface language: Brazilian Portuguese.
+</p>
 
-## Prerequisites
+<p align="center">
+  <a href="#preview">Preview</a> ·
+  <a href="#get-started">Get started</a> ·
+  <a href="#project-structure">Project structure</a>
+</p>
 
-- Node.js **22.12 or newer** and npm.
-- Rust stable toolchain and Cargo (install with [rustup](https://rustup.rs/)).
-- Tauri CLI v2 for desktop development and packaging:
+## Preview
 
-  ```sh
-  cargo install tauri-cli --version "^2" --locked
-  ```
+<p align="center">
+  <img src="data/raw/ui/teteloso_interface.png" alt="teteloso dashboard design preview showing task metrics, charts, calendar, and notifications" width="1000" />
+</p>
 
-- Tauri platform build dependencies:
-  - **macOS:** Xcode Command Line Tools (`xcode-select --install`).
-  - **Windows:** Microsoft C++ Build Tools and WebView2 Runtime.
-  - **Linux:** Tauri's WebKitGTK and GTK build dependencies. See the [Tauri prerequisites guide](https://v2.tauri.app/start/prerequisites/) for the package names for your distribution.
+<p align="center"><em>Dashboard design preview</em></p>
 
-## Install dependencies
+## What is teteloso?
+
+teteloso is a desktop-first productivity app designed around a clear, at-a-glance view of your work. Its dark interface brings task progress, upcoming plans, and system status together in one place.
+
+### At a glance
+
+- **A focused dashboard** with task metrics, progress visualizations, category summaries, and system status.
+- **Your day in view** with a calendar, upcoming tasks, and notifications.
+- **Fast navigation** with global task search using <kbd>Ctrl</kbd> + <kbd>K</kbd>.
+- **A local-first foundation** with a Rust/Tauri desktop shell and SQLCipher-backed SQLite scaffold.
+- **A pt-BR interface** designed for a polished, responsive desktop experience.
+
+> **Development status:** The dashboard currently runs with seeded in-memory data in browser mode. Encrypted SQLite and its initial migration are scaffolded, but persistent desktop dashboard flows are still in development. The preview above illustrates the dashboard design.
+
+## Get started
+
+### Requirements
+
+- Node.js **22.12 or newer** and npm
+- Rust stable toolchain and Cargo ([install Rust](https://rustup.rs/))
+- Tauri CLI v2 and the platform prerequisites from the [Tauri setup guide](https://v2.tauri.app/start/prerequisites/)
+  - **macOS:** Xcode Command Line Tools (`xcode-select --install`)
+  - **Windows:** Microsoft C++ Build Tools and WebView2 Runtime
+  - **Linux:** WebKitGTK, GTK, and other distribution-specific Tauri dependencies
+
+Install the Tauri CLI if you don't have it already:
+
+```sh
+cargo install tauri-cli --version "^2" --locked
+```
+
+### Install dependencies
 
 From the repository root:
 
@@ -27,17 +62,17 @@ From the repository root:
 npm --prefix src ci
 ```
 
-Cargo downloads and compiles Rust dependencies the first time you run a Rust or Tauri command.
+Cargo fetches and builds the Rust dependencies the first time you run a Rust or Tauri command.
 
-## Run in a browser
+### Run in a browser
 
 ```sh
 npm --prefix src run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Browser mode automatically uses the in-memory dashboard gateway; changes made in this mode are not persisted across page reloads.
+Open [http://localhost:3000](http://localhost:3000). Browser mode uses an in-memory data gateway; changes are not persisted after the page reloads.
 
-## Run the desktop app
+### Run the desktop shell
 
 From the repository root:
 
@@ -46,30 +81,30 @@ cd src-tauri
 cargo tauri dev
 ```
 
-Tauri starts the Next.js development server using the configured `beforeDevCommand` and opens the desktop window. In the current scaffold, dashboard task and notification data remains seeded; encrypted SQLite is not yet wired into the app startup or UI.
+Tauri starts the configured Next.js development server and opens the desktop window.
 
-## Build the desktop app
+### Build
 
-From the repository root:
+Build the desktop app from `src-tauri/`:
 
 ```sh
 cd src-tauri
 cargo tauri build
 ```
 
-The build runs the Next.js static export automatically and bundles it with the Rust application. Bundle output is placed under `src-tauri/target/release/bundle/` for the current platform.
+The build exports the frontend and packages it with the Rust application. Bundles are written under `src-tauri/target/release/bundle/`.
 
-To build just the frontend static export:
+To build only the frontend:
 
 ```sh
 npm --prefix src run build
 ```
 
-The export is written to `src/out/` and used by the Tauri configuration. `npm run start` is not the production serving path for this static export; use the Tauri bundle for desktop distribution.
+The static export is written to `src/out/`.
 
-## Run checks
+## Development checks
 
-From the repository root:
+Run these from the repository root:
 
 ```sh
 npm --prefix src run typecheck
@@ -79,15 +114,27 @@ cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-The TypeScript tests cover the in-memory gateway. Rust tests cover domain progress rules, encrypted SQLite migration `v1`, and rejection of an incorrect database key.
+## Project structure
 
-## Project layout
+```text
+src/                         Next.js UI, TypeScript contracts, and gateways
+src-tauri/src/domain/        Rust domain entities and business rules
+src-tauri/src/application/   Use cases and repository ports
+src-tauri/src/infrastructure/ Persistence and system integrations
+src-tauri/src/interfaces/    Tauri commands and DTO adapters
+public/assets/brand/         Runtime logo and mascot assets
+data/raw/ui/                 Dashboard design reference
+```
 
-- `src/` — Next.js presentation, TypeScript DTOs, application gateway contracts, and browser/Tauri adapters.
-- `src-tauri/src/domain/` — Rust entities and business rules.
-- `src-tauri/src/application/` — Use cases and repository/system-health ports.
-- `src-tauri/src/infrastructure/` — SQLCipher-backed SQLite setup and versioned migrations.
-- `src-tauri/src/interfaces/` — Tauri command and DTO adapters.
-- `public/assets/brand/` — Existing runtime brand assets.
+## Built with
 
-Next steps for a fully local-first application are secure OS-backed key storage, connecting Rust use cases and repositories to Tauri commands, and exercising persisted dashboard flows end to end.
+| Layer | Technology |
+| --- | --- |
+| Desktop | [Tauri 2](https://v2.tauri.app/) |
+| Backend | [Rust](https://www.rust-lang.org/) |
+| Frontend | [Next.js](https://nextjs.org/), [React](https://react.dev/), and TypeScript |
+| Local persistence foundation | SQLite with SQLCipher |
+
+---
+
+<p align="center"><sub>Made for calmer, clearer work.</sub></p>
