@@ -1,26 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
-  AlertTriangle, Bell, CalendarDays, Check, CheckCircle2, ChevronLeft,
-  ChevronRight, CircleHelp, Clock3, Command, Database, FileBarChart2, Home, Info,
-  ListTodo, LockKeyhole, Search, Settings, ShieldCheck, SlidersHorizontal,
-  UsersRound, X, ChartNoAxesCombined,
+  AlertTriangle, CalendarDays, Check, CheckCircle2, ChevronLeft, ChevronRight,
+  CircleHelp, Database, FileBarChart2, Info, LockKeyhole, Settings, ShieldCheck, UsersRound,
 } from "lucide-react";
 import type { DashboardDto, NotificationDto, TaskDto, TaskStatus } from "@/domain/dashboard-dto";
 import { GetDashboard } from "@/application/use-cases/get-dashboard";
 import { createDashboardGateway } from "@/infrastructure/dashboard-gateway-factory";
-
-const navigation = [
-  { label: "Dashboard", icon: Home },
-  { label: "Tarefas", icon: ListTodo },
-  { label: "Agendar", icon: CalendarDays },
-  { label: "Calendário", icon: CalendarDays },
-  { label: "Notificações", icon: Bell },
-  { label: "Relatórios", icon: FileBarChart2 },
-  { label: "Análises", icon: ChartNoAxesCombined },
-  { label: "Configurações", icon: Settings },
-];
+import { AppShell } from "@/presentation/components/app-shell";
 
 const initialCalendarDate = new Date();
 const statusLabels: Record<TaskStatus, string> = {
@@ -49,10 +38,7 @@ export function Dashboard() {
   const [data, setData] = useState<DashboardDto | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<"Todas" | "Em andamento" | "Atrasadas">("Todas");
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchTerm, setSearchTerm] = useState("");
   const [calendarDate, setCalendarDate] = useState(initialCalendarDate);
-  const [now, setNow] = useState(new Date());
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -66,21 +52,7 @@ export function Dashboard() {
 
   useEffect(() => {
     void loadDashboard();
-    const timer = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(timer);
   }, [loadDashboard]);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setSearchOpen(true);
-      }
-      if (event.key === "Escape") setSearchOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
 
   const filteredTasks = useMemo(() => {
     if (!data) return [];
@@ -94,54 +66,11 @@ export function Dashboard() {
     return <main className="loading-state">Carregando painel…</main>;
   }
 
-  const searchResults = [...data.tasks, ...data.upcomingTasks].filter((task) =>
-    `${task.title} ${task.category}`.toLocaleLowerCase("pt-BR").includes(searchTerm.toLocaleLowerCase("pt-BR")),
-  );
   const monthLabel = calendarDate.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
-  const unreadNotificationCount = data.notifications.filter((notification) => !notification.isRead).length;
 
   return (
-    <main className="app-shell">
-      <aside className="sidebar">
-        <a className="brand-lockup" href="#dashboard" aria-label="teteloso — início">
-          <img src="/assets/brand/brand-lockup-teteloso.svg" alt="teteloso" />
-        </a>
-
-        <nav className="primary-nav" aria-label="Navegação principal">
-          {navigation.map(({ label, icon: Icon }, index) => (
-            <a className={`nav-link ${index === 0 ? "active" : ""}`} href={`#${label.toLowerCase()}`} key={label}>
-              <Icon size={19} strokeWidth={1.8} />
-              <span>{label}</span>
-              {label === "Notificações" && unreadNotificationCount > 0 && <span className="nav-count">{unreadNotificationCount}</span>}
-            </a>
-          ))}
-        </nav>
-
-        <SystemStatus health={data.systemHealth} />
-
-        <button className="profile-card" type="button">
-          <span className="profile-avatar"><UsersRound size={21} /></span>
-          <span className="profile-copy"><strong>admin.sys</strong><small>ADMINISTRADOR</small></span>
-          <span className="online-dot" />
-          <SlidersHorizontal className="profile-menu" size={17} />
-        </button>
-      </aside>
-
-      <section className="workspace" id="dashboard">
-        <header className="topbar">
-          <div className="view-heading">
-            <span className="view-icon"><Home size={20} /></span>
-            <div><h1>DASHBOARD</h1><span>VISÃO GERAL DO SISTEMA</span></div>
-          </div>
-          <button className="search-trigger" onClick={() => setSearchOpen(true)} type="button">
-            <Search size={17} /><span>Buscar tarefas e categorias...</span><kbd>CTRL <b>+</b> K</kbd>
-          </button>
-          <button className="icon-button notification-button" aria-label="Notificações" type="button"><Bell size={19} />{unreadNotificationCount > 0 && <i />}</button>
-          <button className="icon-button" aria-label="Preferências rápidas" type="button"><SlidersHorizontal size={18} /></button>
-          <div className="clock-block"><strong>{now.toLocaleTimeString("pt-BR", { hour12: false })}</strong><span>{now.toLocaleDateString("pt-BR")}</span></div>
-        </header>
-
-        {loadError && <div className="load-error" role="alert">{loadError} <button onClick={() => void loadDashboard()} type="button">Tentar novamente</button></div>}
+    <AppShell activeView="Dashboard" systemHealth={data.systemHealth} notifications={data.notifications} searchableTasks={[...data.tasks, ...data.upcomingTasks]}>
+      {loadError && <div className="load-error" role="alert">{loadError} <button onClick={() => void loadDashboard()} type="button">Tentar novamente</button></div>}
         <div className="dashboard-content">
           <section className="main-column" aria-label="Resumo do dashboard">
             <div className="kpi-grid">
@@ -164,28 +93,8 @@ export function Dashboard() {
             <NotificationsPanel notifications={data.notifications} onMarkAll={async () => { try { await gateway.markAllNotificationsRead(); await loadDashboard(); } catch { setLoadError("Não foi possível atualizar as notificações."); } }} />
           </aside>
         </div>
-      </section>
-
-      {searchOpen && <SearchDialog term={searchTerm} results={searchResults} onTermChange={setSearchTerm} onClose={() => { setSearchOpen(false); setSearchTerm(""); }} />}
-    </main>
+    </AppShell>
   );
-}
-
-function SystemStatus({ health }: { health: DashboardDto["systemHealth"] }) {
-  return (
-    <section className="system-status panel" aria-labelledby="system-status-title">
-      <h2 id="system-status-title">STATUS DO SISTEMA</h2>
-      <StatusRow label="Modo de execução" value="LOCAL" />
-      <StatusRow label="Banco de Dados" value={health.databaseStatus === "available" ? "ONLINE" : "OFFLINE"} positive={health.databaseStatus === "available"} />
-      <StatusRow label="Conexão" value="N/D" />
-      <StatusRow label="Último Backup" value={health.lastBackup ?? "Sem registro"} />
-      <StatusRow label="Versão" value={`v${health.appVersion}`} />
-    </section>
-  );
-}
-
-function StatusRow({ label, value, positive = false }: { label: string; value: string; positive?: boolean }) {
-  return <div className="status-row"><span>{label}</span><strong className={positive ? "positive" : ""}>{value}</strong></div>;
 }
 
 function KpiCard({ title, value, trend, icon, tone }: { title: string; value: string; trend: string; icon: React.ReactNode; tone: string }) {
@@ -244,7 +153,7 @@ function CalendarPanel({ date, monthLabel, onMonthChange, tasks }: { date: Date;
       <div className="calendar-controls"><button onClick={() => shiftMonth(-1)} aria-label="Mês anterior" type="button"><ChevronLeft size={16} /></button><strong>{monthLabel}</strong><button onClick={() => shiftMonth(1)} aria-label="Próximo mês" type="button"><ChevronRight size={16} /></button></div>
       <div className="calendar-grid calendar-weekdays">{["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"].map((day) => <span key={day}>{day}</span>)}</div>
       <div className="calendar-grid calendar-days">{cells.map((cell, index) => <span className={`${cell.muted ? "muted" : ""} ${!cell.muted && cell.day === today.getDate() && month === today.getMonth() && year === today.getFullYear() ? "today" : ""}`} key={`${index}-${cell.day}`}>{cell.day}</span>)}</div>
-      <div className="upcoming-list"><div className="upcoming-heading"><h3>PRÓXIMAS TAREFAS AGENDADAS</h3><a href="#tarefas">Ver todas</a></div>{tasks.length ? tasks.map((task, index) => <div className="upcoming-item" key={task.id}><i className={`category-dot category-${index % 4}`} /><span>{task.title}</span><time>{task.dueLabel}</time><b /></div>) : <p className="empty-state">Nenhuma tarefa agendada.</p>}</div>
+      <div className="upcoming-list"><div className="upcoming-heading"><h3>PRÓXIMAS TAREFAS AGENDADAS</h3><Link href="/tarefas">Ver todas</Link></div>{tasks.length ? tasks.map((task, index) => <div className="upcoming-item" key={task.id}><i className={`category-dot category-${index % 4}`} /><span>{task.title}</span><time>{task.dueLabel}</time><b /></div>) : <p className="empty-state">Nenhuma tarefa agendada.</p>}</div>
     </section>
   );
 }
@@ -255,7 +164,7 @@ function TasksPanel({ tasks, activeFilter, onFilter }: { tasks: TaskDto[]; activ
       <div className="panel-heading"><h2>VISÃO GERAL DAS TAREFAS</h2><button className="dots-button" aria-label="Mais opções" type="button">⠿</button></div>
       <div className="task-tabs">{(["Todas", "Em andamento", "Atrasadas"] as const).map((filter) => <button className={activeFilter === filter ? "selected" : ""} key={filter} onClick={() => onFilter(filter)} type="button">{filter.toUpperCase()}</button>)}</div>
       <div className="task-list">{tasks.length ? tasks.map((task) => <TaskRow task={task} key={task.id} />) : <p className="empty-state">Nenhuma tarefa neste filtro.</p>}</div>
-      <a className="panel-footer-link" href="#tarefas">VER TODAS AS TAREFAS <ChevronRight size={14} /></a>
+      <Link className="panel-footer-link" href="/tarefas">VER TODAS AS TAREFAS <ChevronRight size={14} /></Link>
     </section>
   );
 }
@@ -300,17 +209,5 @@ function NotificationsPanel({ notifications, onMarkAll }: { notifications: Notif
       })}</div>
       <a className="panel-footer-link" href="#notificacoes">VER TODAS AS NOTIFICAÇÕES <ChevronRight size={14} /></a>
     </section>
-  );
-}
-
-function SearchDialog({ term, results, onTermChange, onClose }: { term: string; results: TaskDto[]; onTermChange: (value: string) => void; onClose: () => void }) {
-  return (
-    <div className="search-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="search-dialog" role="dialog" aria-modal="true" aria-label="Busca global">
-        <div className="search-dialog-input"><Search size={19} /><input autoFocus placeholder="Buscar tarefas e categorias..." value={term} onChange={(event) => onTermChange(event.target.value)} /><kbd>ESC</kbd><button onClick={onClose} aria-label="Fechar busca" type="button"><X size={18} /></button></div>
-        <div className="search-results"><span className="search-caption">RESULTADOS</span>{results.length ? results.slice(0, 6).map((task) => <button key={task.id} onClick={onClose} type="button"><ListTodo size={17} /><span>{task.title}<small>{task.category}</small></span><ChevronRight size={15} /></button>) : <p>Nenhum resultado encontrado.</p>}</div>
-        <footer><span><Command size={13} /> + K para abrir a busca</span><span><Clock3 size={13} /> Busca local</span></footer>
-      </section>
-    </div>
   );
 }

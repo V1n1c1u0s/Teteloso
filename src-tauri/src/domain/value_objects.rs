@@ -22,6 +22,14 @@ impl ProgressPercentage {
 pub enum DomainError {
     #[error("progress must be between 0 and 100, received {0}")]
     InvalidProgress(u8),
+    #[error("task title is required and must not exceed 120 characters")]
+    InvalidTaskTitle,
+    #[error("task category is required and must not exceed 60 characters")]
+    InvalidTaskCategory,
+    #[error("task description must not exceed 1000 characters")]
+    InvalidTaskDescription,
+    #[error("task due date is invalid")]
+    InvalidDueDate,
 }
 
 #[cfg(test)]

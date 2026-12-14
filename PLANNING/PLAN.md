@@ -23,3 +23,4 @@ Build **teteloso**, a high-performance local-first desktop productivity applicat
 - Build the dashboard UI matching `data/raw/ui/teteloso-interface.png`: fixed sidebar, `Status do Sistema` card, topbar with `CTRL + K` global search, 4 KPI cards, task performance chart + completion gauge, calendar + upcoming tasks, filterable tasks overview, category donut chart, and notifications panel.
 - Run E2E tests across core workflows and package desktop builds (`v0.1.0` tag).
 - The existing dashboard now consumes Tauri dashboard DTOs in desktop mode and retains the in-memory browser fallback. Historical chart series are intentionally still illustrative pending a task-history schema.
+- The `/tarefas` route now shares the app shell and provides task listing, filtering/search, creation, and progress updates. Desktop writes use application use cases and encrypted SQLite; task creation and its notification are committed atomically.

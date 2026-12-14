@@ -13,12 +13,16 @@ use zeroize::Zeroize;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let result = tauri::Builder::default()
         .setup(|app| {
             let database_path = app.path().app_data_dir()?.join("teteloso.sqlite3");
-            let mut key = OsDatabaseKeyProvider
-                .get_or_create_key()
-                .map_err(std::io::Error::other)?;
+            let key_provider = OsDatabaseKeyProvider;
+            let key_result = if database_path.exists() {
+                key_provider.get_existing_key()
+            } else {
+                key_provider.get_or_create_key()
+            };
+            let mut key = key_result.map_err(std::io::Error::other)?;
             let database_result = EncryptedDatabase::open(database_path, &key);
             key.zeroize();
             let database = database_result.map_err(std::io::Error::other)?;
@@ -27,8 +31,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             interfaces::commands::get_dashboard,
+            interfaces::commands::create_task,
+            interfaces::commands::update_task_progress,
             interfaces::commands::mark_all_notifications_read
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to run teteloso");
+        .run(tauri::generate_context!());
+
+    if let Err(error) = result {
+        eprintln!("teteloso startup failed: {error}");
+        std::process::exit(1);
+    }
 }

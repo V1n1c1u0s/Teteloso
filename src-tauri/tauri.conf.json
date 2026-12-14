@@ -4,9 +4,15 @@
   "version": "0.1.0",
   "identifier": "com.teteloso.desktop",
   "build": {
-    "beforeDevCommand": "npm --prefix ../src run dev",
+    "beforeDevCommand": {
+      "script": "npm run dev",
+      "cwd": "../src"
+    },
     "devUrl": "http://localhost:3000",
-    "beforeBuildCommand": "npm --prefix ../src run build",
+    "beforeBuildCommand": {
+      "script": "npm run build",
+      "cwd": "../src"
+    },
     "frontendDist": "../src/out"
   },
   "app": {

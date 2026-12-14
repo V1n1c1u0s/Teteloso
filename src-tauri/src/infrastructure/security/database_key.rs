@@ -15,6 +15,7 @@ pub trait DatabaseKeyProvider {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyStoreError {
     Unavailable,
+    Missing,
     InvalidStoredKey,
     RandomGenerationFailed,
 }
@@ -23,6 +24,7 @@ impl fmt::Display for KeyStoreError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::Unavailable => "OS secure credential storage is unavailable",
+            Self::Missing => "the database key is missing from OS secure storage",
             Self::InvalidStoredKey => "the stored database key is invalid",
             Self::RandomGenerationFailed => "a secure database key could not be generated",
         })
@@ -35,15 +37,28 @@ pub struct OsDatabaseKeyProvider;
 
 impl DatabaseKeyProvider for OsDatabaseKeyProvider {
     fn get_or_create_key(&self) -> Result<String, KeyStoreError> {
-        let entry = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
-            .map_err(|_| KeyStoreError::Unavailable)?;
-        let store = KeyringCredentialStore { entry };
+        let store = KeyringCredentialStore::new()?;
         get_or_create_key_with(&store)
+    }
+}
+
+impl OsDatabaseKeyProvider {
+    pub fn get_existing_key(&self) -> Result<String, KeyStoreError> {
+        let store = KeyringCredentialStore::new()?;
+        get_existing_key_with(&store)
     }
 }
 
 struct KeyringCredentialStore {
     entry: keyring::Entry,
+}
+
+impl KeyringCredentialStore {
+    fn new() -> Result<Self, KeyStoreError> {
+        let entry = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
+            .map_err(|_| KeyStoreError::Unavailable)?;
+        Ok(Self { entry })
+    }
 }
 
 impl CredentialStore for KeyringCredentialStore {
@@ -80,11 +95,19 @@ fn get_or_create_key_with(store: &impl CredentialStore) -> Result<String, KeySto
     Ok(key)
 }
 
+fn get_existing_key_with(store: &impl CredentialStore) -> Result<String, KeyStoreError> {
+    let key = store.get()?.ok_or(KeyStoreError::Missing)?;
+    if key.trim().is_empty() {
+        return Err(KeyStoreError::InvalidStoredKey);
+    }
+    Ok(key)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
 
-    use super::{get_or_create_key_with, CredentialStore, KeyStoreError};
+    use super::{get_existing_key_with, get_or_create_key_with, CredentialStore, KeyStoreError};
     use crate::infrastructure::persistence::encrypted_sqlite::EncryptedDatabase;
 
     #[derive(Default)]
@@ -149,6 +172,14 @@ mod tests {
             get_or_create_key_with(&cannot_persist),
             Err(KeyStoreError::Unavailable)
         );
+    }
+
+    #[test]
+    fn does_not_provision_a_replacement_when_an_existing_database_key_is_missing() {
+        let store = FakeCredentialStore::default();
+
+        assert_eq!(get_existing_key_with(&store), Err(KeyStoreError::Missing));
+        assert_eq!(*store.value.lock().unwrap(), None);
     }
 
     #[test]

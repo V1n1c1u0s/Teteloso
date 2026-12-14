@@ -1,5 +1,5 @@
 use chrono::{Duration, Local, NaiveDateTime};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     application::use_cases::DashboardSnapshot,
@@ -15,10 +15,31 @@ pub struct TaskDto {
     pub id: String,
     pub title: String,
     pub category: String,
+    pub description: Option<String>,
     pub progress: u8,
     pub status: TaskStatus,
     pub due_label: String,
     pub due_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateTaskRequestDto {
+    pub title: String,
+    pub description: Option<String>,
+    pub category: String,
+    pub due_at: Option<String>,
+}
+
+impl From<CreateTaskRequestDto> for crate::application::use_cases::CreateTaskInput {
+    fn from(request: CreateTaskRequestDto) -> Self {
+        Self {
+            title: request.title,
+            description: request.description,
+            category: request.category,
+            due_at: request.due_at,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -121,12 +142,13 @@ impl From<DashboardSnapshot> for DashboardDto {
     }
 }
 
-fn task_to_dto(task: Task, now: NaiveDateTime) -> TaskDto {
+pub fn task_to_dto(task: Task, now: NaiveDateTime) -> TaskDto {
     let due_at = task.due_at.unwrap_or_default();
     TaskDto {
         id: task.id,
         title: task.title,
         category: task.category,
+        description: task.description,
         progress: task.progress.value(),
         status: task.status,
         due_label: format_due_label(&due_at, task.status, now),
@@ -250,5 +272,22 @@ mod tests {
         );
         assert_eq!(payload["systemHealth"]["databaseStatus"], "available");
         assert!(payload.get("total_tasks").is_none());
+    }
+
+    #[test]
+    fn task_creation_request_deserializes_camel_case_fields() {
+        let request: super::CreateTaskRequestDto = serde_json::from_value(serde_json::json!({
+            "title": "Review logs",
+            "category": "Security",
+            "description": "Inspect recent events",
+            "dueAt": "2026-12-15T09:00"
+        }))
+        .unwrap();
+        let input: crate::application::use_cases::CreateTaskInput = request.into();
+
+        assert_eq!(input.title, "Review logs");
+        assert_eq!(input.description.as_deref(), Some("Inspect recent events"));
+        assert_eq!(input.category, "Security");
+        assert_eq!(input.due_at.as_deref(), Some("2026-12-15T09:00"));
     }
 }

@@ -15,6 +15,8 @@ pub enum DatabaseError {
     EmptyKey,
     #[error("database encryption is unavailable in this SQLite build")]
     EncryptionUnavailable,
+    #[error("database cannot be opened with the stored key; the key may be missing or incorrect, or the database may be damaged. The existing file was left unchanged")]
+    KeyMismatchOrCorrupt,
     #[error("database directory operation failed: {0}")]
     Io(#[from] std::io::Error),
     #[error("database operation failed: {0}")]
@@ -62,9 +64,11 @@ impl EncryptedDatabase {
             return Err(DatabaseError::EncryptionUnavailable);
         }
 
-        connection.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
-            row.get::<_, i64>(0)
-        })?;
+        connection
+            .query_row("SELECT count(*) FROM sqlite_master", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(|_| DatabaseError::KeyMismatchOrCorrupt)?;
         Ok(())
     }
 
@@ -82,6 +86,8 @@ impl EncryptedDatabase {
 
 #[cfg(test)]
 mod tests {
+    use rusqlite::Connection;
+
     use super::{DatabaseError, EncryptedDatabase};
 
     #[test]
@@ -124,6 +130,24 @@ mod tests {
 
         let result = EncryptedDatabase::open(&path, "incorrect-test-key");
 
-        assert!(matches!(result, Err(DatabaseError::Sqlite(_))));
+        assert!(matches!(result, Err(DatabaseError::KeyMismatchOrCorrupt)));
+    }
+
+    #[test]
+    fn rejects_a_plaintext_sqlite_file_without_overwriting_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("plaintext.db");
+        let plaintext = Connection::open(&path).unwrap();
+        plaintext.execute_batch("CREATE TABLE existing_data (value TEXT); INSERT INTO existing_data VALUES ('preserve me');").unwrap();
+        drop(plaintext);
+
+        let result = EncryptedDatabase::open(&path, "test-key");
+        let verification = Connection::open(&path).unwrap();
+        let value: String = verification
+            .query_row("SELECT value FROM existing_data", [], |row| row.get(0))
+            .unwrap();
+
+        assert!(matches!(result, Err(DatabaseError::KeyMismatchOrCorrupt)));
+        assert_eq!(value, "preserve me");
     }
 }

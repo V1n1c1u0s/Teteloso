@@ -12,6 +12,7 @@
 - [ ] **Add domain evaluation tests (`evals/`)** — Cover domain business rules and record results in `evals/scorecards/`.
 - [x] **Connect dashboard to application services** — Tauri dashboard reads task, category, notification, backup, and database-health data through Rust use cases and encrypted SQLite repositories; mark-all-read is persisted.
 - [x] **Add secure key management and persistence tests** — Provision a random SQLCipher key through the OS credential store; cover key reuse/failure, encrypted database initialization/reopening, migration, invalid keys, and persisted notification updates. Verify live OS keyring behavior on target platforms during desktop smoke testing.
+- [x] **Implement the Tarefas window and task creation (`Task 04`)** — Add a routed task list, validation, create/progress flows, encrypted SQLite persistence, atomic task-created notifications, and browser-mode shared state. Desktop E2E and real keyring startup smoke tests remain follow-ups.
 - [ ] **Add E2E coverage and packaging checks** — Verify dashboard interactions, target-platform keyring startup, and Tauri desktop build.
 
 ## Later

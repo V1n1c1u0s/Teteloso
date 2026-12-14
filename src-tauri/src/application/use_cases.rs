@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use chrono::NaiveDateTime;
+use chrono::{Local, NaiveDateTime, Utc};
 use serde::Serialize;
 
 use crate::domain::{
@@ -9,8 +9,10 @@ use crate::domain::{
 };
 
 use super::ports::{
-    ApplicationError, NotificationRepository, SystemHealth, SystemHealthProvider, TaskRepository,
+    ApplicationError, NotificationRepository, SystemHealth, SystemHealthProvider,
+    TaskCreationRepository, TaskRepository,
 };
+use crate::domain::{notification::Severity, value_objects::ProgressPercentage};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DashboardMetrics {
@@ -164,6 +166,77 @@ pub struct MarkAllNotificationsRead<R> {
     notification_repository: R,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateTaskInput {
+    pub title: String,
+    pub description: Option<String>,
+    pub category: String,
+    pub due_at: Option<String>,
+}
+
+pub struct CreateTask<R> {
+    repository: R,
+}
+
+impl<R: TaskCreationRepository> CreateTask<R> {
+    pub fn new(repository: R) -> Self {
+        Self { repository }
+    }
+
+    pub fn execute(&self, input: CreateTaskInput) -> Result<Task, ApplicationError> {
+        self.execute_at(input, Local::now().naive_local())
+    }
+
+    pub fn execute_at(
+        &self,
+        input: CreateTaskInput,
+        now: NaiveDateTime,
+    ) -> Result<Task, ApplicationError> {
+        let task = Task::create(
+            uuid::Uuid::new_v4().to_string(),
+            input.title,
+            input.description,
+            input.category,
+            input.due_at,
+            now,
+        )
+        .map_err(|error| ApplicationError::InvalidData(error.to_string()))?;
+        let notification = Notification {
+            id: uuid::Uuid::new_v4().to_string(),
+            title: "Nova tarefa criada".into(),
+            message: format!("{} foi adicionada às tarefas.", task.title),
+            severity: Severity::Info,
+            is_read: false,
+            created_at: Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        };
+        self.repository
+            .create_task_with_notification(&task, &notification)?;
+        Ok(task)
+    }
+}
+
+pub struct UpdateTaskProgress<R> {
+    repository: R,
+}
+
+impl<R: TaskRepository> UpdateTaskProgress<R> {
+    pub fn new(repository: R) -> Self {
+        Self { repository }
+    }
+
+    pub fn execute(&self, id: &str, progress: u8) -> Result<Task, ApplicationError> {
+        let mut task = self
+            .repository
+            .get_task(id)?
+            .ok_or(ApplicationError::NotFound)?;
+        let progress = ProgressPercentage::new(progress)
+            .map_err(|error| ApplicationError::InvalidData(error.to_string()))?;
+        task.update_progress(progress);
+        self.repository.save_task(&task)?;
+        Ok(task)
+    }
+}
+
 impl<R: NotificationRepository> MarkAllNotificationsRead<R> {
     pub fn new(notification_repository: R) -> Self {
         Self {
@@ -189,11 +262,11 @@ fn parse_datetime(value: &str) -> Option<NaiveDateTime> {
 
 #[cfg(test)]
 mod dashboard_tests {
-    use super::GetDashboard;
+    use super::{CreateTask, CreateTaskInput, GetDashboard, UpdateTaskProgress};
     use crate::{
         application::ports::{
             ApplicationError, NotificationRepository, SystemHealth, SystemHealthProvider,
-            TaskRepository,
+            TaskCreationRepository, TaskRepository,
         },
         domain::{
             notification::{Notification, Severity},
@@ -202,11 +275,59 @@ mod dashboard_tests {
         },
     };
     use chrono::NaiveDate;
+    use std::sync::{Arc, Mutex};
 
-    struct Tasks(Vec<Task>);
+    #[derive(Clone, Default)]
+    struct Tasks {
+        tasks: Arc<Mutex<Vec<Task>>>,
+        created_notifications: Arc<Mutex<Vec<Notification>>>,
+    }
+
+    impl Tasks {
+        fn with_tasks(tasks: Vec<Task>) -> Self {
+            Self {
+                tasks: Arc::new(Mutex::new(tasks)),
+                created_notifications: Arc::new(Mutex::new(Vec::new())),
+            }
+        }
+    }
+
     impl TaskRepository for Tasks {
         fn list_tasks(&self) -> Result<Vec<Task>, ApplicationError> {
-            Ok(self.0.clone())
+            Ok(self.tasks.lock().unwrap().clone())
+        }
+        fn get_task(&self, id: &str) -> Result<Option<Task>, ApplicationError> {
+            Ok(self
+                .tasks
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|task| task.id == id)
+                .cloned())
+        }
+        fn save_task(&self, updated: &Task) -> Result<(), ApplicationError> {
+            let mut tasks = self.tasks.lock().unwrap();
+            let task = tasks
+                .iter_mut()
+                .find(|task| task.id == updated.id)
+                .ok_or(ApplicationError::NotFound)?;
+            *task = updated.clone();
+            Ok(())
+        }
+    }
+
+    impl TaskCreationRepository for Tasks {
+        fn create_task_with_notification(
+            &self,
+            task: &Task,
+            notification: &Notification,
+        ) -> Result<(), ApplicationError> {
+            self.tasks.lock().unwrap().push(task.clone());
+            self.created_notifications
+                .lock()
+                .unwrap()
+                .push(notification.clone());
+            Ok(())
         }
     }
     struct Notifications;
@@ -240,6 +361,7 @@ mod dashboard_tests {
             id: id.into(),
             title: id.into(),
             category: category.into(),
+            description: None,
             progress: ProgressPercentage::new(if status == TaskStatus::Completed {
                 100
             } else {
@@ -253,7 +375,7 @@ mod dashboard_tests {
 
     #[test]
     fn aggregates_metrics_categories_upcoming_tasks_and_history_availability() {
-        let tasks = Tasks(vec![
+        let tasks = Tasks::with_tasks(vec![
             task(
                 "one",
                 "Security",
@@ -313,11 +435,60 @@ mod dashboard_tests {
 
     #[test]
     fn empty_dashboard_has_zero_completion_rate() {
-        let use_case = GetDashboard::new(Tasks(Vec::new()), Notifications, Health);
+        let use_case = GetDashboard::new(Tasks::default(), Notifications, Health);
         let result = use_case.execute().unwrap();
         assert_eq!(result.total_tasks, 0);
         assert_eq!(result.completion_rate, 0.0);
         assert!(result.categories.is_empty());
         assert!(result.upcoming_tasks.is_empty());
+    }
+
+    #[test]
+    fn create_task_persists_task_and_a_real_notification() {
+        let repository = Tasks::default();
+        let use_case = CreateTask::new(repository.clone());
+        let now = NaiveDate::from_ymd_opt(2026, 12, 14)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+
+        let task = use_case
+            .execute_at(
+                CreateTaskInput {
+                    title: "  Review logs  ".into(),
+                    description: Some("  Review the latest logs  ".into()),
+                    category: " Security ".into(),
+                    due_at: None,
+                },
+                now,
+            )
+            .unwrap();
+
+        assert_eq!(task.title, "Review logs");
+        assert_eq!(task.description.as_deref(), Some("Review the latest logs"));
+        assert_eq!(repository.list_tasks().unwrap(), vec![task]);
+        let notifications = repository.created_notifications.lock().unwrap();
+        assert_eq!(notifications.len(), 1);
+        assert_eq!(notifications[0].severity, Severity::Info);
+        assert!(notifications[0].message.contains("Review logs"));
+    }
+
+    #[test]
+    fn update_progress_persists_the_completed_status() {
+        let repository = Tasks::with_tasks(vec![task(
+            "task-1",
+            "Reports",
+            TaskStatus::InProgress,
+            None,
+        )]);
+        let updated = UpdateTaskProgress::new(repository.clone())
+            .execute("task-1", 100)
+            .unwrap();
+        assert_eq!(updated.status, TaskStatus::Completed);
+        assert_eq!(updated.progress.value(), 100);
+        assert_eq!(
+            repository.get_task("task-1").unwrap().unwrap().status,
+            TaskStatus::Completed
+        );
     }
 }

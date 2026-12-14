@@ -5,10 +5,18 @@ export interface TaskDto {
   id: string;
   title: string;
   category: string;
+  description?: string | null;
   progress: number;
   status: TaskStatus;
   dueLabel: string;
   dueAt: string;
+}
+
+export interface CreateTaskInput {
+  title: string;
+  category: string;
+  description?: string;
+  dueAt?: string | null;
 }
 
 export interface NotificationDto {

@@ -8,9 +8,12 @@ declare global {
   }
 }
 
+let inMemoryGateway: InMemoryDashboardGateway | null = null;
+
 export function createDashboardGateway(): DashboardGateway {
   if (typeof window !== "undefined" && window.__TAURI_INTERNALS__) {
     return new TauriDashboardGateway();
   }
-  return new InMemoryDashboardGateway();
+  inMemoryGateway ??= new InMemoryDashboardGateway();
+  return inMemoryGateway;
 }

@@ -2,6 +2,16 @@ use crate::domain::{notification::Notification, task::Task};
 
 pub trait TaskRepository {
     fn list_tasks(&self) -> Result<Vec<Task>, ApplicationError>;
+    fn get_task(&self, id: &str) -> Result<Option<Task>, ApplicationError>;
+    fn save_task(&self, task: &Task) -> Result<(), ApplicationError>;
+}
+
+pub trait TaskCreationRepository {
+    fn create_task_with_notification(
+        &self,
+        task: &Task,
+        notification: &Notification,
+    ) -> Result<(), ApplicationError>;
 }
 
 pub trait NotificationRepository {
@@ -26,4 +36,6 @@ pub enum ApplicationError {
     Repository(String),
     #[error("stored data is invalid: {0}")]
     InvalidData(String),
+    #[error("task was not found")]
+    NotFound,
 }
