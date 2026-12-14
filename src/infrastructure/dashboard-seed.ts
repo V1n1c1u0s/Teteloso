@@ -7,6 +7,7 @@ export const dashboardSeed: DashboardDto = {
   overdueTasks: 15,
   completionRate: 66.4,
   weeklyChange: 8.7,
+  historicalDataAvailable: false,
   systemHealth: {
     databaseStatus: "available",
     lastBackup: "Hoje 02:15",

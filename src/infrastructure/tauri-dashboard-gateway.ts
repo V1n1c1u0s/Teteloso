@@ -1,18 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { DashboardDto, SystemHealthDto } from "@/domain/dashboard-dto";
+import type { DashboardDto } from "@/domain/dashboard-dto";
 import type { DashboardGateway } from "@/application/ports/dashboard-gateway";
-import { InMemoryDashboardGateway } from "@/infrastructure/in-memory-dashboard-gateway";
 
 export class TauriDashboardGateway implements DashboardGateway {
-  private readonly fallback = new InMemoryDashboardGateway();
-
   async getDashboard(): Promise<DashboardDto> {
-    const dashboard = await this.fallback.getDashboard();
-    const health = await invoke<SystemHealthDto>("get_system_health");
-    return { ...dashboard, systemHealth: health };
+    return invoke<DashboardDto>("get_dashboard");
   }
 
-  markAllNotificationsRead(): Promise<void> {
-    return this.fallback.markAllNotificationsRead();
+  async markAllNotificationsRead(): Promise<void> {
+    await invoke("mark_all_notifications_read");
   }
 }

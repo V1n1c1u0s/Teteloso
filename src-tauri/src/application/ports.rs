@@ -6,6 +6,7 @@ pub trait TaskRepository {
 
 pub trait NotificationRepository {
     fn list_notifications(&self) -> Result<Vec<Notification>, ApplicationError>;
+    fn mark_all_read(&self) -> Result<(), ApplicationError>;
 }
 
 pub trait SystemHealthProvider {
@@ -23,4 +24,6 @@ pub struct SystemHealth {
 pub enum ApplicationError {
     #[error("repository operation failed: {0}")]
     Repository(String),
+    #[error("stored data is invalid: {0}")]
+    InvalidData(String),
 }

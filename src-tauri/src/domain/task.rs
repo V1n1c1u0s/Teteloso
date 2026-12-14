@@ -18,6 +18,7 @@ pub struct Task {
     pub category: String,
     pub progress: ProgressPercentage,
     pub status: TaskStatus,
+    pub due_at: Option<String>,
 }
 
 impl Task {
@@ -51,6 +52,7 @@ mod tests {
             category: "Reports".into(),
             progress: ProgressPercentage::new(50).unwrap(),
             status: TaskStatus::InProgress,
+            due_at: None,
         };
 
         task.try_update_progress(100).unwrap();

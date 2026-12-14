@@ -1,0 +1,172 @@
+use std::fmt;
+
+const KEYCHAIN_SERVICE: &str = "com.teteloso.desktop";
+const KEYCHAIN_ACCOUNT: &str = "database-encryption-key";
+
+pub trait CredentialStore {
+    fn get(&self) -> Result<Option<String>, KeyStoreError>;
+    fn set(&self, value: &str) -> Result<(), KeyStoreError>;
+}
+
+pub trait DatabaseKeyProvider {
+    fn get_or_create_key(&self) -> Result<String, KeyStoreError>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyStoreError {
+    Unavailable,
+    InvalidStoredKey,
+    RandomGenerationFailed,
+}
+
+impl fmt::Display for KeyStoreError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Unavailable => "OS secure credential storage is unavailable",
+            Self::InvalidStoredKey => "the stored database key is invalid",
+            Self::RandomGenerationFailed => "a secure database key could not be generated",
+        })
+    }
+}
+
+impl std::error::Error for KeyStoreError {}
+
+pub struct OsDatabaseKeyProvider;
+
+impl DatabaseKeyProvider for OsDatabaseKeyProvider {
+    fn get_or_create_key(&self) -> Result<String, KeyStoreError> {
+        let entry = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
+            .map_err(|_| KeyStoreError::Unavailable)?;
+        let store = KeyringCredentialStore { entry };
+        get_or_create_key_with(&store)
+    }
+}
+
+struct KeyringCredentialStore {
+    entry: keyring::Entry,
+}
+
+impl CredentialStore for KeyringCredentialStore {
+    fn get(&self) -> Result<Option<String>, KeyStoreError> {
+        match self.entry.get_password() {
+            Ok(password) => Ok(Some(password)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(_) => Err(KeyStoreError::Unavailable),
+        }
+    }
+
+    fn set(&self, value: &str) -> Result<(), KeyStoreError> {
+        self.entry
+            .set_password(value)
+            .map_err(|_| KeyStoreError::Unavailable)
+    }
+}
+
+fn get_or_create_key_with(store: &impl CredentialStore) -> Result<String, KeyStoreError> {
+    if let Some(key) = store.get()? {
+        if key.trim().is_empty() {
+            return Err(KeyStoreError::InvalidStoredKey);
+        }
+        return Ok(key);
+    }
+
+    let mut bytes = [0_u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| KeyStoreError::RandomGenerationFailed)?;
+    let key = bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    store.set(&key)?;
+    Ok(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::{get_or_create_key_with, CredentialStore, KeyStoreError};
+    use crate::infrastructure::persistence::encrypted_sqlite::EncryptedDatabase;
+
+    #[derive(Default)]
+    struct FakeCredentialStore {
+        value: Mutex<Option<String>>,
+        fail_reads: bool,
+        fail_writes: bool,
+    }
+
+    impl CredentialStore for FakeCredentialStore {
+        fn get(&self) -> Result<Option<String>, KeyStoreError> {
+            if self.fail_reads {
+                return Err(KeyStoreError::Unavailable);
+            }
+            Ok(self.value.lock().unwrap().clone())
+        }
+
+        fn set(&self, value: &str) -> Result<(), KeyStoreError> {
+            if self.fail_writes {
+                return Err(KeyStoreError::Unavailable);
+            }
+            *self.value.lock().unwrap() = Some(value.to_owned());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn provisions_a_random_key_and_reuses_the_stored_key() {
+        let store = FakeCredentialStore::default();
+        let first = get_or_create_key_with(&store).unwrap();
+        let second = get_or_create_key_with(&store).unwrap();
+        assert_eq!(first.len(), 64);
+        assert!(first.chars().all(|character| character.is_ascii_hexdigit()));
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn does_not_proceed_when_os_storage_is_unavailable_or_key_is_invalid() {
+        let unavailable = FakeCredentialStore {
+            fail_reads: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            get_or_create_key_with(&unavailable),
+            Err(KeyStoreError::Unavailable)
+        );
+
+        let invalid = FakeCredentialStore {
+            value: Mutex::new(Some("  ".into())),
+            ..Default::default()
+        };
+        assert_eq!(
+            get_or_create_key_with(&invalid),
+            Err(KeyStoreError::InvalidStoredKey)
+        );
+
+        let cannot_persist = FakeCredentialStore {
+            fail_writes: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            get_or_create_key_with(&cannot_persist),
+            Err(KeyStoreError::Unavailable)
+        );
+    }
+
+    #[test]
+    fn provisions_a_key_that_initializes_and_reopens_the_encrypted_database() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("teteloso.sqlite3");
+        let store = FakeCredentialStore::default();
+        let first_key = get_or_create_key_with(&store).unwrap();
+        drop(EncryptedDatabase::open(&path, &first_key).unwrap());
+
+        let persisted_key = get_or_create_key_with(&store).unwrap();
+        let database = EncryptedDatabase::open(&path, &persisted_key).unwrap();
+        let version: i64 = database
+            .connection()
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+
+        assert_eq!(first_key, persisted_key);
+        assert_eq!(version, 1);
+    }
+}

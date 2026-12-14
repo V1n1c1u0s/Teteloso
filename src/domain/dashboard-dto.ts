@@ -17,6 +17,7 @@ export interface NotificationDto {
   message: string;
   severity: NotificationSeverity;
   isRead: boolean;
+  createdAt?: string;
 }
 
 export interface CategoryMetricDto {
@@ -38,6 +39,7 @@ export interface DashboardDto {
   overdueTasks: number;
   completionRate: number;
   weeklyChange: number;
+  historicalDataAvailable: boolean;
   tasks: TaskDto[];
   categories: CategoryMetricDto[];
   notifications: NotificationDto[];

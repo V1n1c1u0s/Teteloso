@@ -10,9 +10,9 @@
 ## Next
 - [ ] **Register agent skill/tool (`agents/`)** — Wrap the `infra/brand/` vectorization workflow for repeatable agent execution.
 - [ ] **Add domain evaluation tests (`evals/`)** — Cover domain business rules and record results in `evals/scorecards/`.
-- [ ] **Connect dashboard to application services** — Replace seeded Tauri dashboard data with Rust use cases and encrypted SQLite repositories.
-- [ ] **Add secure key management and persistence tests** — Acquire the SQLCipher key from OS-backed storage and verify migrations, invalid keys, and backup behavior.
-- [ ] **Add E2E coverage and packaging checks** — Verify dashboard interactions and Tauri desktop build.
+- [x] **Connect dashboard to application services** — Tauri dashboard reads task, category, notification, backup, and database-health data through Rust use cases and encrypted SQLite repositories; mark-all-read is persisted.
+- [x] **Add secure key management and persistence tests** — Provision a random SQLCipher key through the OS credential store; cover key reuse/failure, encrypted database initialization/reopening, migration, invalid keys, and persisted notification updates. Verify live OS keyring behavior on target platforms during desktop smoke testing.
+- [ ] **Add E2E coverage and packaging checks** — Verify dashboard interactions, target-platform keyring startup, and Tauri desktop build.
 
 ## Later
 - [ ] **Local backup & key-management polish** — Refine backup timestamp telemetry and invalid-key error handling.

@@ -16,4 +16,5 @@ pub struct Notification {
     pub message: String,
     pub severity: Severity,
     pub is_read: bool,
+    pub created_at: String,
 }

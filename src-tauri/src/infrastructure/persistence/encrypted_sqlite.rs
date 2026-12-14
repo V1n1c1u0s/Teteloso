@@ -1,4 +1,8 @@
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 use rusqlite::{Connection, OptionalExtension};
 use thiserror::Error;
@@ -44,6 +48,10 @@ impl EncryptedDatabase {
 
     pub fn connection(&self) -> &Connection {
         &self.connection
+    }
+
+    pub fn into_shared_connection(self) -> Arc<Mutex<Connection>> {
+        Arc::new(Mutex::new(self.connection))
     }
 
     fn verify_encryption(connection: &Connection) -> Result<(), DatabaseError> {

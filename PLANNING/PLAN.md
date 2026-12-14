@@ -16,8 +16,10 @@ Build **teteloso**, a high-performance local-first desktop productivity applicat
 - Define application use cases and repository/telemetry traits in `src-tauri/src/application/`.
 - Implement encrypted SQLite persistence (migration `v1`), system health/backup telemetry, and thin `#[tauri::command]` adapters in `src-tauri/src/infrastructure/` and `src-tauri/src/interfaces/`.
 - Cover domain rules with unit tests and encrypted SQLite behavior with integration tests.
+- Dashboard repositories, application aggregation, encrypted app-data startup, OS-backed key provisioning, database health/backup reads, and persistent notification read state are implemented; real platform keyring smoke tests remain.
 
 ### Phase 3: Decoupled Dashboard & Desktop Integration (Next.js + Tauri)
 - Define TypeScript DTO contracts and gateway/repository abstractions (with automatic in-memory fallback outside Tauri).
 - Build the dashboard UI matching `data/raw/ui/teteloso-interface.png`: fixed sidebar, `Status do Sistema` card, topbar with `CTRL + K` global search, 4 KPI cards, task performance chart + completion gauge, calendar + upcoming tasks, filterable tasks overview, category donut chart, and notifications panel.
 - Run E2E tests across core workflows and package desktop builds (`v0.1.0` tag).
+- The existing dashboard now consumes Tauri dashboard DTOs in desktop mode and retains the in-memory browser fallback. Historical chart series are intentionally still illustrative pending a task-history schema.

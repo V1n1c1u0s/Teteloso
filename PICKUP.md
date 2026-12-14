@@ -1,8 +1,8 @@
 # Session Pickup — teteloso
 
 ## Current Status
-- **Active Branch:** `feat/dashboard-and-core-scaffold`.
-- **Phase:** Initial Task 01 scaffold complete — frontend dashboard, Clean Architecture boundaries, SQLCipher migration `v1`, and starter tests are in place. Backend use-case wiring, secure key management, and real persistence flows remain follow-up work.
+- **Active Branch:** `feat/dashboard-persistence-integration`.
+- **Phase:** Dashboard read integration and notification read persistence are wired to encrypted SQLite. Database startup provisions its key through the OS credential store; target-platform keyring runtime smoke tests and end-to-end coverage remain.
 
 ## Completed
 - Defined repository AI structure (`prompts/`, `data/`, `agents/`, `evals/`, `infra/`, `PLANNING/`, `PICKUP.md`, `DEPENDENCIES.md`).
@@ -14,9 +14,12 @@
 - Added Rust domain entities/value objects, application repository/health ports and dashboard metrics use case, SQLCipher-backed database bootstrap, schema migration `v1`, and a thin Tauri system-health command.
 - Added the Next.js/TypeScript Clean Architecture scaffold, DTOs, in-memory browser gateway, Tauri gateway adapter, and responsive `pt-BR` dashboard using the existing `/assets/brand/brand-lockup-teteloso.svg` asset.
 - Added starter Rust unit tests and Vitest tests for in-memory gateway behavior.
+- Added Task 03 prompt and connected Tauri dashboard reads, system health, and mark-all-read to SQLite repositories and application use cases.
+- Added OS keyring-backed SQLCipher key provisioning with secure random generation and startup-buffer zeroization; browser mode continues to use the in-memory gateway.
+- Added tests for aggregation, empty dashboards, SQLite reads/writes, health/backup telemetry, key provisioning failures/reuse, encrypted database re-opening, and localized date labels. Historical chart data remains explicitly illustrative because schema v1 has no task history.
 
 ## Immediate Next Steps
-1. Install frontend and Rust dependencies, then run the TypeScript checks, frontend tests/build, and Rust tests; resolve any platform-specific build issues.
-2. Connect the dashboard read/write flows to Rust application use cases and encrypted SQLite repositories.
-3. Add secure OS-backed database key acquisition, backup/health telemetry, and invalid-key integration tests before persisting user data.
-4. Add E2E coverage for dashboard interactions and desktop packaging after the application services are connected.
+1. Smoke-test OS credential-store access and app startup on each supported desktop platform; fail closed if its secure credential store is unavailable.
+2. Add E2E coverage for dashboard reads and persistent mark-all-read, including a restart/reopen check.
+3. Add task history storage before implementing live performance charts and KPI trend lines.
+4. Verify desktop packaging and release readiness after the platform smoke tests.
