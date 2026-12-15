@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE_DIR = ROOT / "data" / "raw" / "brand"
 PROCESSED_DIR = ROOT / "data" / "processed" / "brand"
 PUBLIC_DIR = ROOT / "public" / "assets" / "brand"
+NEXT_PUBLIC_DIR = ROOT / "src" / "public" / "assets" / "brand"
 SVG_NS = "http://www.w3.org/2000/svg"
 XLINK_NS = "http://www.w3.org/1999/xlink"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -340,6 +341,7 @@ def embed_png_in_svg(svg_path: Path, png_data: bytes, asset: BrandAsset) -> byte
 def vectorize_asset(asset: BrandAsset, source: Path, inkscape: str, ffmpeg: str) -> None:
     processed_path = PROCESSED_DIR / f"{asset.output_stem}.svg"
     public_path = PUBLIC_DIR / f"{asset.output_stem}.svg"
+    next_public_path = NEXT_PUBLIC_DIR / f"{asset.output_stem}.svg"
     with tempfile.TemporaryDirectory(prefix="teteloso-mascot-") as temporary_directory:
         temporary = Path(temporary_directory)
         decoded_png = temporary / "decoded.png"
@@ -386,11 +388,14 @@ def vectorize_asset(asset: BrandAsset, source: Path, inkscape: str, ffmpeg: str)
 
     processed_path.parent.mkdir(parents=True, exist_ok=True)
     public_path.parent.mkdir(parents=True, exist_ok=True)
+    next_public_path.parent.mkdir(parents=True, exist_ok=True)
     processed_path.write_bytes(final_svg)
     shutil.copy2(processed_path, public_path)
+    shutil.copy2(processed_path, next_public_path)
     print(f"Created transparent SVG from {source.relative_to(ROOT)}")
     print(f"Processed: {processed_path.relative_to(ROOT)} ({processed_path.stat().st_size} bytes)")
     print(f"Synced: {public_path.relative_to(ROOT)} ({public_path.stat().st_size} bytes)")
+    print(f"Synced: {next_public_path.relative_to(ROOT)} ({next_public_path.stat().st_size} bytes)")
 
 
 def main() -> int:

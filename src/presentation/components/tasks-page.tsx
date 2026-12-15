@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Plus, Search, X } from "lucide-react";
+import { CalendarDays, Check, ChevronRight, CircleCheck, ListTodo, Plus, Search, Tag, X } from "lucide-react";
 import type { CreateTaskInput, DashboardDto, TaskDto, TaskStatus } from "@/domain/dashboard-dto";
 import { GetDashboard } from "@/application/use-cases/get-dashboard";
 import { createDashboardGateway } from "@/infrastructure/dashboard-gateway-factory";
@@ -32,6 +32,7 @@ export function TasksPage() {
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [filter, setFilter] = useState<StatusFilter>("all");
+  const [sortOrder, setSortOrder] = useState<"due" | "title">("due");
   const [query, setQuery] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [savingProgressId, setSavingProgressId] = useState<string | null>(null);
@@ -66,14 +67,18 @@ export function TasksPage() {
     overdue: tasks.filter(({ status }) => status === "overdue").length,
   }), [tasks]);
   const categories = useMemo(() => [...new Set(tasks.map(({ category }) => category))].sort((a, b) => a.localeCompare(b, "pt-BR")), [tasks]);
+  const pendingPercentage = taskCounts.total ? ((taskCounts.total - taskCounts.completed) / taskCounts.total) * 100 : 0;
   const visibleTasks = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase("pt-BR");
     return tasks.filter((task) => {
-      const matchesStatus = filter === "all" || task.status === filter;
+      const matchesStatus = filter === "all" || (filter === "not_started" ? task.status !== "completed" : task.status === filter);
       const matchesQuery = !normalizedQuery || `${task.title} ${task.category} ${task.description ?? ""}`.toLocaleLowerCase("pt-BR").includes(normalizedQuery);
       return matchesStatus && matchesQuery;
     });
   }, [filter, query, tasks]);
+  const sortedVisibleTasks = useMemo(() => [...visibleTasks].sort((left, right) => sortOrder === "title"
+    ? left.title.localeCompare(right.title, "pt-BR")
+    : (left.dueAt ? new Date(left.dueAt).getTime() : Number.POSITIVE_INFINITY) - (right.dueAt ? new Date(right.dueAt).getTime() : Number.POSITIVE_INFINITY)), [sortOrder, visibleTasks]);
 
   const handleCreateTask = async (input: CreateTaskInput) => {
     setMutationError(null);
@@ -122,46 +127,17 @@ export function TasksPage() {
   return (
     <AppShell activeView="Tarefas" systemHealth={dashboard.systemHealth} notifications={dashboard.notifications} searchableTasks={dashboard.tasks}>
       {loadError && <div className="load-error" role="alert">{loadError} <button onClick={() => void loadDashboard()} type="button">Tentar novamente</button></div>}
-      <div className="tasks-page-content">
-        <section className="tasks-page-heading panel">
-          <div>
-            <span className="eyebrow">GERENCIAMENTO DE TAREFAS</span>
-            <h2>Suas tarefas, em um só lugar</h2>
-            <p>Organize atividades, acompanhe o progresso e mantenha os prazos sob controle.</p>
-          </div>
-          <button className="primary-action" onClick={() => { setMutationError(null); setDialogOpen(true); }} type="button"><Plus size={17} /> NOVA TAREFA</button>
-        </section>
-
+      <div className="tasks-page-content task-reference-page">
         {mutationError && <div className="load-error" role="alert">{mutationError}</div>}
         {successMessage && <p className="success-message" role="status">{successMessage}</p>}
-
-        <section className="task-summary-grid" aria-label="Resumo das tarefas">
-          <SummaryCard label="TOTAL DE TAREFAS" value={taskCounts.total} tone="blue" />
-          <SummaryCard label="EM ANDAMENTO" value={taskCounts.inProgress} tone="cyan" />
-          <SummaryCard label="CONCLUÍDAS" value={taskCounts.completed} tone="green" />
-          <SummaryCard label="ATRASADAS" value={taskCounts.overdue} tone="red" />
-        </section>
-
-        <section className="managed-tasks-panel panel" aria-labelledby="managed-tasks-title">
-          <div className="managed-tasks-heading">
-            <div><h2 id="managed-tasks-title">LISTA DE TAREFAS</h2><span>{visibleTasks.length} {visibleTasks.length === 1 ? "tarefa" : "tarefas"}</span></div>
-            <label className="task-search"><Search size={16} /><span className="sr-only">Buscar tarefas</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar por título, categoria..." /></label>
-          </div>
-
-          <div className="task-filter-tabs" role="group" aria-label="Filtrar tarefas por status">
-            {(Object.keys(filterLabels) as StatusFilter[]).map((status) => <button className={filter === status ? "selected" : ""} key={status} onClick={() => setFilter(status)} type="button">{filterLabels[status]}</button>)}
-          </div>
-
-          {tasks.length === 0 ? (
-            <div className="tasks-empty-state"><span className="empty-task-icon"><Plus size={22} /></span><h3>Você ainda não tem tarefas</h3><p>Crie sua primeira tarefa para começar a organizar seu trabalho.</p><button className="primary-action" onClick={() => setDialogOpen(true)} type="button"><Plus size={16} /> CRIAR PRIMEIRA TAREFA</button></div>
-          ) : visibleTasks.length === 0 ? (
-            <div className="tasks-empty-state compact"><h3>Nenhuma tarefa encontrada</h3><p>Altere os filtros ou tente buscar por outro termo.</p></div>
-          ) : (
-            <div className="managed-task-list">
-              {visibleTasks.map((task) => <ManagedTaskRow key={task.id} task={task} saving={savingProgressId === task.id} onProgressChange={(progress) => void handleProgressChange(task, progress)} />)}
-            </div>
-          )}
-        </section>
+        <div className="task-reference-toolbar panel"><div className="task-filter-tabs" role="group" aria-label="Filtrar tarefas por status">{(["all", "not_started", "completed"] as StatusFilter[]).map((status) => <button className={filter === status ? "selected" : ""} key={status} onClick={() => setFilter(status)} type="button"><i className={`filter-dot filter-${status}`} />{status === "all" ? "Todas" : status === "not_started" ? "Pendentes" : "Concluídas"}<small>{status === "all" ? taskCounts.total : status === "not_started" ? tasks.filter((task) => task.status === "not_started" || task.status === "in_progress" || task.status === "overdue").length : taskCounts.completed}</small></button>)}</div><label className="task-search"><Search size={15} /><span className="sr-only">Buscar tarefas</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar tarefas..." /></label><label className="task-order-select">Ordenar<select value={sortOrder} onChange={(event) => setSortOrder(event.target.value as "due" | "title")}><option value="due">Prazo</option><option value="title">Título</option></select></label><button className="primary-action" onClick={() => { setMutationError(null); setDialogOpen(true); }} type="button"><Plus size={16} /> NOVA TAREFA</button></div>
+        <div className="task-reference-layout">
+          <section className="task-reference-table panel" aria-labelledby="managed-tasks-title"><div className="task-reference-table-heading"><h2 id="managed-tasks-title">TAREFAS</h2><span>{sortedVisibleTasks.length} itens</span></div><div className="task-table-header"><span aria-hidden="true" /><span>Tarefa</span><span>Categoria</span><span>Prazo</span><span>Status</span><span>Progresso</span></div>
+            {tasks.length === 0 ? <div className="tasks-empty-state"><span className="empty-task-icon"><Plus size={22} /></span><h3>Você ainda não tem tarefas</h3><p>Crie sua primeira tarefa para começar a organizar seu trabalho.</p><button className="primary-action" onClick={() => setDialogOpen(true)} type="button"><Plus size={16} /> CRIAR PRIMEIRA TAREFA</button></div> : sortedVisibleTasks.length === 0 ? <div className="tasks-empty-state compact"><h3>Nenhuma tarefa encontrada</h3><p>Altere os filtros ou tente buscar por outro termo.</p></div> : <div className="task-table-body">{sortedVisibleTasks.map((task) => <TaskReferenceRow key={task.id} task={task} saving={savingProgressId === task.id} onProgressChange={(progress) => void handleProgressChange(task, progress)} />)}</div>}
+          </section>
+          <aside className="task-reference-aside"><section className="panel task-create-prompt"><div className="panel-heading"><h2><CalendarDays size={17} /> CRIAR NOVA TAREFA</h2></div><p>Registre uma atividade e acompanhe seu progresso.</p><button className="primary-action" onClick={() => { setMutationError(null); setDialogOpen(true); }} type="button"><Plus size={16} /> CRIAR TAREFA</button></section><section className="panel task-reference-stats"><div className="panel-heading"><h2><ListTodo size={16} /> ESTATÍSTICAS</h2><span>{taskCounts.total} total</span></div><div className="task-status-donut" style={{ background: taskCounts.total ? `conic-gradient(#078ef4 0 ${pendingPercentage}%, #00d7b7 ${pendingPercentage}% 100%)` : "#102a3d" }}><div><strong>{taskCounts.total}</strong><span>Total</span></div></div><div className="task-stat-line"><span><i className="pending-dot" />Pendentes</span><strong>{taskCounts.total - taskCounts.completed}</strong></div><div className="task-stat-line"><span><i className="complete-dot" />Concluídas</span><strong>{taskCounts.completed}</strong></div><div className="task-completion-caption">Taxa de conclusão <strong>{dashboard.completionRate.toFixed(0)}%</strong></div><div className="report-track"><i style={{ width: `${dashboard.completionRate}%` }} /></div></section><section className="panel task-categories-panel"><div className="panel-heading"><h2><Tag size={16} /> CATEGORIAS</h2></div><div className="task-category-pills">{categories.length ? categories.slice(0, 6).map((category) => <button key={category} onClick={() => setQuery(category)} type="button">{category}<span>{tasks.filter((task) => task.category === category).length}</span></button>) : <span className="muted-copy">As categorias aparecem conforme você cria tarefas.</span>}</div></section></aside>
+        </div>
+        <section className="panel task-upcoming-panel"><div className="panel-heading"><h2>PRÓXIMAS TAREFAS</h2><button onClick={() => setFilter("all")} type="button">Ver todas <ChevronRight size={14} /></button></div>{tasks.filter((task) => task.dueAt && task.status !== "completed").sort((a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime()).slice(0, 3).map((task) => <div className="task-upcoming-row" key={task.id}><i className={`status-dot status-dot-${task.status}`} /><strong>{task.title}</strong><span>{task.dueLabel}</span></div>)}{!tasks.some((task) => task.dueAt && task.status !== "completed") && <p className="muted-copy">Nenhuma tarefa com prazo pendente.</p>}</section>
       </div>
 
       {dialogOpen && <CreateTaskDialog categories={categories} onClose={() => setDialogOpen(false)} onSubmit={handleCreateTask} />}
@@ -169,29 +145,16 @@ export function TasksPage() {
   );
 }
 
-function SummaryCard({ label, value, tone }: { label: string; value: number; tone: string }) {
-  return <article className={`task-summary-card panel summary-${tone}`}><span>{label}</span><strong>{new Intl.NumberFormat("pt-BR").format(value)}</strong></article>;
-}
-
-function ManagedTaskRow({ task, saving, onProgressChange }: { task: TaskDto; saving: boolean; onProgressChange: (progress: number) => void }) {
+function TaskReferenceRow({ task, saving, onProgressChange }: { task: TaskDto; saving: boolean; onProgressChange: (progress: number) => void }) {
   const progressOptions = [...new Set([0, 25, 50, 75, 100, task.progress])].sort((a, b) => a - b);
-  return (
-    <article className={`managed-task-row task-${task.status}`}>
-      <div className="managed-task-copy">
-        <div className="managed-task-title"><h3>{task.title}</h3><span className={`managed-task-status status-${task.status}`}>{statusLabels[task.status]}</span></div>
-        {task.description && <p>{task.description}</p>}
-        <div className="managed-task-meta"><span>{task.category}</span><span>{task.dueLabel}</span></div>
-      </div>
-      <div className="managed-task-progress">
-        <div className="task-progress"><div><span style={{ width: `${task.progress}%` }} /></div><small>{task.progress}%</small></div>
-        <label>Atualizar progresso
-          <select aria-label={`Progresso de ${task.title}`} disabled={saving} value={task.progress} onChange={(event) => onProgressChange(Number(event.target.value))}>
-            {progressOptions.map((progress) => <option key={progress} value={progress}>{progress}%</option>)}
-          </select>
-        </label>
-      </div>
-    </article>
-  );
+  return <div className={`task-table-row task-${task.status}`}>
+    <span className={`task-table-checkbox ${task.status === "completed" ? "checked" : ""}`} aria-label={task.status === "completed" ? "Tarefa concluída" : "Tarefa pendente"}>{task.status === "completed" && <Check size={13} />}</span>
+    <span className="task-table-title"><strong>{task.title}</strong>{task.description && <small>{task.description}</small>}</span>
+    <span className="task-table-category">{task.category}</span>
+    <span className="task-table-due"><CalendarDays size={14} />{task.dueLabel}</span>
+    <span className={`managed-task-status status-${task.status}`}>{statusLabels[task.status]}</span>
+    <div className="task-table-progress"><span>{task.progress}%</span><select aria-label={`Atualizar progresso de ${task.title}`} disabled={saving} value={task.progress} onChange={(event) => onProgressChange(Number(event.target.value))}>{progressOptions.map((progress) => <option key={progress} value={progress}>{progress}%</option>)}</select></div>
+  </div>;
 }
 
 function CreateTaskDialog({ categories, onClose, onSubmit }: { categories: string[]; onClose: () => void; onSubmit: (input: CreateTaskInput) => Promise<void> }) {

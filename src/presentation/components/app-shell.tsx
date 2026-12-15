@@ -11,16 +11,25 @@ import type { NotificationDto, SystemHealthDto, TaskDto } from "@/domain/dashboa
 const navigation = [
   { label: "Dashboard", icon: Home, href: "/" },
   { label: "Tarefas", icon: ListTodo, href: "/tarefas" },
-  { label: "Agendar", icon: CalendarDays, href: "#agendar" },
-  { label: "Calendário", icon: CalendarDays, href: "#calendario" },
-  { label: "Notificações", icon: Bell, href: "#notificacoes" },
-  { label: "Relatórios", icon: FileBarChart2, href: "#relatorios" },
-  { label: "Análises", icon: ChartNoAxesCombined, href: "#analises" },
-  { label: "Configurações", icon: Settings, href: "#configuracoes" },
+  { label: "Agenda", icon: CalendarDays, href: "/agenda" },
+  { label: "Notificações", icon: Bell, href: "/notificacoes" },
+  { label: "Relatórios", icon: FileBarChart2, href: "/relatorios" },
+  { label: "Configurações", icon: Settings, href: "/configuracoes" },
 ];
 
+export type ScreenName = "Dashboard" | "Tarefas" | "Agenda" | "Notificações" | "Relatórios" | "Configurações";
+
+const screenDetails: Record<ScreenName, { icon: typeof Home; subtitle: string }> = {
+  Dashboard: { icon: Home, subtitle: "VISÃO GERAL DO SISTEMA" },
+  Tarefas: { icon: ListTodo, subtitle: "GERENCIE SUAS TAREFAS" },
+  Agenda: { icon: CalendarDays, subtitle: "ORGANIZE SEUS PRAZOS" },
+  Notificações: { icon: Bell, subtitle: "ACOMPANHE SEUS ALERTAS" },
+  Relatórios: { icon: ChartNoAxesCombined, subtitle: "VISUALIZE SEU PROGRESSO" },
+  Configurações: { icon: Settings, subtitle: "PERSONALIZE O TETELOSO" },
+};
+
 interface AppShellProps {
-  activeView: "Dashboard" | "Tarefas";
+  activeView: ScreenName;
   systemHealth: SystemHealthDto;
   notifications: NotificationDto[];
   searchableTasks: TaskDto[];
@@ -59,8 +68,7 @@ export function AppShell({ activeView, systemHealth, notifications, searchableTa
     setSearchOpen(false);
     setSearchTerm("");
   };
-  const ViewIcon = activeView === "Dashboard" ? Home : ListTodo;
-  const subtitle = activeView === "Dashboard" ? "VISÃO GERAL DO SISTEMA" : "GERENCIE SUAS TAREFAS";
+  const { icon: ViewIcon, subtitle } = screenDetails[activeView];
 
   return (
     <main className="app-shell">

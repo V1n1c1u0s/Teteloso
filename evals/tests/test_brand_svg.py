@@ -14,6 +14,7 @@ SVG_NAMES = (
 SVG_DIRECTORIES = (
     ROOT / "data" / "processed" / "brand",
     ROOT / "public" / "assets" / "brand",
+    ROOT / "src" / "public" / "assets" / "brand",
 )
 SVG_PATHS = tuple(directory / name for directory in SVG_DIRECTORIES for name in SVG_NAMES)
 SVG_NS = "http://www.w3.org/2000/svg"
