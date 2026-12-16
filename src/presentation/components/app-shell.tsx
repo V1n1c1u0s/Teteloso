@@ -4,14 +4,14 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   Bell, CalendarDays, ChartNoAxesCombined, ChevronRight, Clock3, Command,
-  FileBarChart2, Home, ListTodo, Search, Settings, SlidersHorizontal, UsersRound, X,
+  FileBarChart2, Home, ListTodo, Search, Settings, SlidersHorizontal, X,
 } from "lucide-react";
-import type { NotificationDto, SystemHealthDto, TaskDto } from "@/domain/dashboard-dto";
+import type { CalendarEventDto, NotificationDto, SystemHealthDto, TaskDto } from "@/domain/dashboard-dto";
 
 const navigation = [
   { label: "Dashboard", icon: Home, href: "/" },
-  { label: "Tarefas", icon: ListTodo, href: "/tarefas" },
   { label: "Agenda", icon: CalendarDays, href: "/agenda" },
+  { label: "Tarefas", icon: ListTodo, href: "/tarefas" },
   { label: "Notificações", icon: Bell, href: "/notificacoes" },
   { label: "Relatórios", icon: FileBarChart2, href: "/relatorios" },
   { label: "Configurações", icon: Settings, href: "/configuracoes" },
@@ -28,24 +28,39 @@ const screenDetails: Record<ScreenName, { icon: typeof Home; subtitle: string }>
   Configurações: { icon: Settings, subtitle: "PERSONALIZE O TETELOSO" },
 };
 
+const searchPlaceholders: Record<ScreenName, string> = {
+  Dashboard: "Buscar tarefas e categorias...",
+  Tarefas: "Buscar tarefas...",
+  Agenda: "Buscar eventos...",
+  Notificações: "Buscar notificações...",
+  Relatórios: "Buscar relatórios...",
+  Configurações: "Buscar configurações...",
+};
+
 interface AppShellProps {
   activeView: ScreenName;
   systemHealth: SystemHealthDto;
   notifications: NotificationDto[];
   searchableTasks: TaskDto[];
+  searchableEvents: CalendarEventDto[];
   children: ReactNode;
 }
 
-export function AppShell({ activeView, systemHealth, notifications, searchableTasks, children }: AppShellProps) {
+type SearchResult = { id: string; title: string; subtitle: string; href: string; kind: "task" | "event" | "notification" };
+
+export function AppShell({ activeView, systemHealth, notifications, searchableTasks, searchableEvents, children }: AppShellProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [now, setNow] = useState(new Date());
   const unreadCount = notifications.filter(({ isRead }) => !isRead).length;
-  const searchResults = useMemo(() => {
-    const uniqueTasks = [...new Map(searchableTasks.map((task) => [task.id, task])).values()];
+  const searchResults = useMemo<SearchResult[]>(() => {
+    const uniqueTasks = [...new Map(searchableTasks.map((task) => [task.id, task])).values()]
+      .map((task) => ({ id: task.id, title: task.title, subtitle: task.category, href: "/tarefas", kind: "task" as const }));
+    const events = searchableEvents.map((event) => ({ id: event.id, title: event.title, subtitle: event.category, href: "/agenda", kind: "event" as const }));
+    const notices = notifications.map((notification) => ({ id: notification.id, title: notification.title, subtitle: notification.message, href: "/notificacoes", kind: "notification" as const }));
     const query = searchTerm.trim().toLocaleLowerCase("pt-BR");
-    return uniqueTasks.filter((task) => `${task.title} ${task.category}`.toLocaleLowerCase("pt-BR").includes(query));
-  }, [searchTerm, searchableTasks]);
+    return [...uniqueTasks, ...events, ...notices].filter((item) => `${item.title} ${item.subtitle}`.toLocaleLowerCase("pt-BR").includes(query));
+  }, [notifications, searchTerm, searchableEvents, searchableTasks]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
@@ -93,7 +108,7 @@ export function AppShell({ activeView, systemHealth, notifications, searchableTa
         <SystemStatus health={systemHealth} />
 
         <button className="profile-card" type="button">
-          <span className="profile-avatar"><UsersRound size={21} /></span>
+          <span className="profile-avatar"><img src="/assets/brand/brand-mascot-genie.svg" alt="" /></span>
           <span className="profile-copy"><strong>admin.sys</strong><small>ADMINISTRADOR</small></span>
           <span className="online-dot" />
           <SlidersHorizontal className="profile-menu" size={17} />
@@ -107,10 +122,10 @@ export function AppShell({ activeView, systemHealth, notifications, searchableTa
             <div><h1>{activeView.toUpperCase()}</h1><span>{subtitle}</span></div>
           </div>
           <button className="search-trigger" onClick={() => setSearchOpen(true)} type="button">
-            <Search size={17} /><span>Buscar tarefas e categorias...</span><kbd>CTRL <b>+</b> K</kbd>
+            <Search size={17} /><span>{searchPlaceholders[activeView]}</span><kbd>CTRL <b>+</b> K</kbd>
           </button>
-          <button className="icon-button notification-button" aria-label="Notificações" type="button"><Bell size={19} />{unreadCount > 0 && <i />}</button>
-          <button className="icon-button" aria-label="Preferências rápidas" type="button"><SlidersHorizontal size={18} /></button>
+          <Link className="icon-button notification-button" aria-label="Notificações" href="/notificacoes"><Bell size={19} />{unreadCount > 0 && <i />}</Link>
+          <Link className="icon-button" aria-label="Configurações" href="/configuracoes"><SlidersHorizontal size={18} /></Link>
           <div className="clock-block"><strong>{now.toLocaleTimeString("pt-BR", { hour12: false })}</strong><span>{now.toLocaleDateString("pt-BR")}</span></div>
         </header>
         {children}
@@ -125,9 +140,9 @@ function SystemStatus({ health }: { health: SystemHealthDto }) {
   return (
     <section className="system-status panel" aria-labelledby="system-status-title">
       <h2 id="system-status-title">STATUS DO SISTEMA</h2>
-      <StatusRow label="Modo de execução" value="LOCAL" />
+      <StatusRow label="Servidor" value="LOCAL" positive />
       <StatusRow label="Banco de Dados" value={health.databaseStatus === "available" ? "ONLINE" : "OFFLINE"} positive={health.databaseStatus === "available"} />
-      <StatusRow label="Conexão" value="N/D" />
+      <StatusRow label="Conexão" value="LOCAL" positive />
       <StatusRow label="Último Backup" value={health.lastBackup ?? "Sem registro"} />
       <StatusRow label="Versão" value={`v${health.appVersion}`} />
     </section>
@@ -138,12 +153,15 @@ function StatusRow({ label, value, positive = false }: { label: string; value: s
   return <div className="status-row"><span>{label}</span><strong className={positive ? "positive" : ""}>{value}</strong></div>;
 }
 
-function SearchDialog({ term, results, onTermChange, onClose }: { term: string; results: TaskDto[]; onTermChange: (value: string) => void; onClose: () => void }) {
+function SearchDialog({ term, results, onTermChange, onClose }: { term: string; results: SearchResult[]; onTermChange: (value: string) => void; onClose: () => void }) {
   return (
     <div className="search-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section className="search-dialog" role="dialog" aria-modal="true" aria-label="Busca global">
         <div className="search-dialog-input"><Search size={19} /><input autoFocus placeholder="Buscar tarefas e categorias..." value={term} onChange={(event) => onTermChange(event.target.value)} /><kbd>ESC</kbd><button onClick={onClose} aria-label="Fechar busca" type="button"><X size={18} /></button></div>
-        <div className="search-results"><span className="search-caption">RESULTADOS</span>{results.length ? results.slice(0, 6).map((task) => <button key={task.id} onClick={onClose} type="button"><ListTodo size={17} /><span>{task.title}<small>{task.category}</small></span><ChevronRight size={15} /></button>) : <p>Nenhum resultado encontrado.</p>}</div>
+        <div className="search-results"><span className="search-caption">RESULTADOS</span>{results.length ? results.slice(0, 8).map((result) => {
+          const Icon = result.kind === "event" ? CalendarDays : result.kind === "notification" ? Bell : ListTodo;
+          return <Link href={result.href} key={`${result.kind}-${result.id}`} onClick={onClose}><Icon size={17} /><span>{result.title}<small>{result.subtitle}</small></span><ChevronRight size={15} /></Link>;
+        }) : <p>Nenhum resultado encontrado.</p>}</div>
         <footer><span><Command size={13} /> + K para abrir a busca</span><span><Clock3 size={13} /> Busca local</span></footer>
       </section>
     </div>

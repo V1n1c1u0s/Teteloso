@@ -3,6 +3,14 @@ pub mod domain;
 pub mod infrastructure;
 pub mod interfaces;
 
+use std::env;
+#[cfg(debug_assertions)]
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use chrono::{Local, NaiveDateTime};
 use infrastructure::{
     persistence::encrypted_sqlite::EncryptedDatabase,
     security::database_key::{DatabaseKeyProvider, OsDatabaseKeyProvider},
@@ -11,34 +19,247 @@ use interfaces::state::AppState;
 use tauri::Manager;
 use zeroize::Zeroize;
 
+#[cfg(debug_assertions)]
+use infrastructure::security::database_key::TestProfileDatabaseKeyProvider;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let result = tauri::Builder::default()
         .setup(|app| {
-            let database_path = app.path().app_data_dir()?.join("teteloso.sqlite3");
-            let key_provider = OsDatabaseKeyProvider;
-            let key_result = if database_path.exists() {
-                key_provider.get_existing_key()
+            let app_data_dir = app.path().app_data_dir()?;
+            let requested_profile = env::var("TETELOSO_TEST_PROFILE").ok();
+            let seed_requested = env::var("TETELOSO_TEST_SEED").is_ok_and(|value| value == "1");
+            let reset_requested = env::var("TETELOSO_TEST_RESET").is_ok_and(|value| value == "1");
+            if (seed_requested || reset_requested) && requested_profile.is_none() {
+                return Err(std::io::Error::other(
+                    "test seed/reset requires TETELOSO_TEST_PROFILE",
+                )
+                .into());
+            }
+
+            #[cfg(not(debug_assertions))]
+            if requested_profile.is_some() || seed_requested || reset_requested {
+                return Err(
+                    std::io::Error::other("test profiles are disabled in release builds").into(),
+                );
+            }
+
+            #[cfg(debug_assertions)]
+            let database_path = if let Some(profile) = requested_profile.as_deref() {
+                test_profile_database_path(&app_data_dir, profile, reset_requested)?
             } else {
-                key_provider.get_or_create_key()
+                app_data_dir.join("teteloso.sqlite3")
+            };
+            #[cfg(not(debug_assertions))]
+            let database_path = app_data_dir.join("teteloso.sqlite3");
+
+            #[cfg(debug_assertions)]
+            let key_result = if let Some(profile) = requested_profile.as_deref() {
+                let provider = TestProfileDatabaseKeyProvider::new(profile.to_owned());
+                if database_path.exists() {
+                    provider.get_existing_key()
+                } else {
+                    provider.get_or_create_key()
+                }
+            } else {
+                let provider = OsDatabaseKeyProvider;
+                if database_path.exists() {
+                    provider.get_existing_key()
+                } else {
+                    provider.get_or_create_key()
+                }
+            };
+            #[cfg(not(debug_assertions))]
+            let key_result = {
+                let provider = OsDatabaseKeyProvider;
+                if database_path.exists() {
+                    provider.get_existing_key()
+                } else {
+                    provider.get_or_create_key()
+                }
             };
             let mut key = key_result.map_err(std::io::Error::other)?;
             let database_result = EncryptedDatabase::open(database_path, &key);
             key.zeroize();
             let database = database_result.map_err(std::io::Error::other)?;
-            app.manage(AppState::new(database.into_shared_connection()));
+            let shared_connection = database.into_shared_connection();
+            let test_clock = requested_profile
+                .as_ref()
+                .map(|_| read_test_clock())
+                .transpose()?;
+
+            #[cfg(debug_assertions)]
+            if seed_requested {
+                let now = test_clock.unwrap_or_else(|| Local::now().naive_local());
+                let mut connection = shared_connection
+                    .lock()
+                    .map_err(|_| std::io::Error::other("test database lock is unavailable"))?;
+                infrastructure::persistence::simulation_seed::seed_simulation_data(
+                    &mut connection,
+                    now,
+                )?;
+            }
+
+            let state = if let Some(now) = test_clock {
+                AppState::with_test_clock(shared_connection, now)
+            } else {
+                AppState::new(shared_connection)
+            };
+            app.manage(state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             interfaces::commands::get_dashboard,
+            interfaces::commands::create_calendar_event,
+            interfaces::commands::update_calendar_event,
+            interfaces::commands::delete_calendar_event,
             interfaces::commands::create_task,
+            interfaces::commands::update_task,
+            interfaces::commands::delete_task,
             interfaces::commands::update_task_progress,
-            interfaces::commands::mark_all_notifications_read
+            interfaces::commands::mark_all_notifications_read,
+            interfaces::commands::mark_notification_read,
+            interfaces::commands::delete_notification
         ])
         .run(tauri::generate_context!());
 
     if let Err(error) = result {
         eprintln!("teteloso startup failed: {error}");
         std::process::exit(1);
+    }
+}
+
+fn read_test_clock() -> Result<NaiveDateTime, std::io::Error> {
+    let Some(value) = env::var("TETELOSO_TEST_CLOCK").ok() else {
+        return Ok(Local::now().naive_local());
+    };
+    ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S"]
+        .iter()
+        .find_map(|format| NaiveDateTime::parse_from_str(&value, format).ok())
+        .ok_or_else(|| std::io::Error::other("TETELOSO_TEST_CLOCK must be an ISO local date-time"))
+}
+
+#[cfg(debug_assertions)]
+fn test_profile_database_path(
+    app_data_dir: &Path,
+    profile: &str,
+    reset: bool,
+) -> Result<PathBuf, std::io::Error> {
+    if profile.is_empty()
+        || profile.len() > 40
+        || profile.starts_with('-')
+        || profile.ends_with('-')
+        || !profile.chars().all(|character| {
+            character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'
+        })
+    {
+        return Err(std::io::Error::other(
+            "test profile name must be 1-40 lowercase letters, digits, or hyphens",
+        ));
+    }
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/teteloso-test-profiles");
+    fs::create_dir_all(&base)?;
+    let base = fs::canonicalize(base)?;
+    let candidate = base.join(profile);
+    if candidate.exists() && fs::symlink_metadata(&candidate)?.file_type().is_symlink() {
+        return Err(std::io::Error::other("test profile cannot be a symlink"));
+    }
+    if reset && candidate.exists() {
+        let canonical = fs::canonicalize(&candidate)?;
+        if !canonical.starts_with(&base) || canonical == app_data_dir {
+            return Err(std::io::Error::other(
+                "refusing to reset a path outside the isolated test profile directory",
+            ));
+        }
+        fs::remove_dir_all(canonical)?;
+    }
+    fs::create_dir_all(&candidate)?;
+    let canonical = fs::canonicalize(candidate)?;
+    if !canonical.starts_with(&base) || canonical == app_data_dir {
+        return Err(std::io::Error::other(
+            "test profile resolved outside its isolated directory",
+        ));
+    }
+    let database = canonical.join("teteloso.sqlite3");
+    if database.exists() {
+        let metadata = fs::symlink_metadata(&database)?;
+        if metadata.file_type().is_symlink()
+            || !fs::canonicalize(&database)?.starts_with(&canonical)
+        {
+            return Err(std::io::Error::other(
+                "test database cannot be a symlink or resolve outside its isolated profile",
+            ));
+        }
+    }
+    Ok(database)
+}
+
+#[cfg(all(test, debug_assertions))]
+mod test_profile_tests {
+    use super::{test_profile_database_path, TestProfileDatabaseKeyProvider};
+    use crate::infrastructure::persistence::encrypted_sqlite::EncryptedDatabase;
+    use std::{env, fs, path::PathBuf};
+    use zeroize::Zeroize;
+
+    #[test]
+    fn profile_path_isolated_and_reset_scoped_to_named_test_profile() {
+        let profile = format!("i-{}", uuid::Uuid::new_v4().simple());
+        let app_data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("test-user-data");
+        let database = test_profile_database_path(&app_data, &profile, false).unwrap();
+        let profile_dir = database.parent().unwrap();
+        assert!(profile_dir.starts_with(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/teteloso-test-profiles")
+        ));
+        assert_ne!(profile_dir, app_data);
+        fs::write(&database, b"disposable-test-placeholder").unwrap();
+
+        let reset_database = test_profile_database_path(&app_data, &profile, true).unwrap();
+
+        assert_eq!(reset_database, database);
+        assert!(!database.exists());
+        fs::remove_dir_all(profile_dir).unwrap();
+    }
+
+    #[test]
+    fn profile_names_reject_path_traversal_and_uppercase() {
+        let app_data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("test-user-data");
+        assert!(test_profile_database_path(&app_data, "../real-user", false).is_err());
+        assert!(test_profile_database_path(&app_data, "UpperCase", false).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires an explicitly named disposable desktop test profile"]
+    fn verifies_the_explicit_desktop_test_profile_database() {
+        let profile = env::var("TETELOSO_VERIFY_PROFILE")
+            .expect("set TETELOSO_VERIFY_PROFILE to the isolated profile name");
+        let app_data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("consumer-app-data");
+        let path = test_profile_database_path(&app_data, &profile, false).unwrap();
+        assert!(
+            path.is_file(),
+            "the named test profile database does not exist"
+        );
+        let provider = TestProfileDatabaseKeyProvider::new(profile);
+        let mut key = provider.get_existing_key().unwrap();
+        let opened = EncryptedDatabase::open(&path, &key);
+        key.zeroize();
+        let database = opened.unwrap();
+        let connection = database.connection();
+        let version: i64 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        let counts: (i64, i64, i64, i64) = connection.query_row(
+            "SELECT (SELECT count(*) FROM tasks), (SELECT count(*) FROM calendar_events), (SELECT count(*) FROM notifications), (SELECT count(*) FROM task_history)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        ).unwrap();
+        assert_eq!(version, 3);
+        assert!(
+            counts.0 >= 42 && counts.1 >= 16 && counts.2 >= 8 && counts.3 >= 42,
+            "test profile is missing seeded records: {counts:?}"
+        );
+        let integrity: String = connection
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
     }
 }

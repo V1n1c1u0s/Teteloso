@@ -9,7 +9,7 @@ describe("InMemoryDashboardGateway", () => {
     first.tasks.pop();
 
     const next = await gateway.getDashboard();
-    expect(next.tasks).toHaveLength(5);
+    expect(next.tasks).toHaveLength(6);
   });
 
   it("marks all notifications as read", async () => {
@@ -32,7 +32,7 @@ describe("InMemoryDashboardGateway", () => {
     expect(created.status).toBe("not_started");
     expect(dashboard.totalTasks).toBe(before.totalTasks + 1);
     expect(dashboard.tasks[0].id).toBe(created.id);
-    expect(dashboard.categories.find(({ name }) => name === "Segurança")?.count).toBe(33);
+    expect(dashboard.categories.find(({ name }) => name === "Segurança")?.count).toBe(1);
     expect(dashboard.notifications[0].title).toBe("Nova tarefa criada");
     expect(dashboard.notifications[0].isRead).toBe(false);
   });
@@ -44,8 +44,52 @@ describe("InMemoryDashboardGateway", () => {
     const dashboard = await gateway.getDashboard();
 
     expect(updated.status).toBe("completed");
-    expect(dashboard.completedTasks).toBe(86);
-    expect(dashboard.completionRate).toBeCloseTo((86 / 129) * 100);
+    expect(dashboard.completedTasks).toBe(3);
+    expect(dashboard.completionRate).toBeCloseTo((3 / 7) * 100);
+  });
+
+  it("updates and deletes task metadata without leaving stale aggregates", async () => {
+    const gateway = new InMemoryDashboardGateway();
+    const initial = (await gateway.getDashboard()).tasks[0];
+    const updated = await gateway.updateTask(initial.id, {
+      title: "Título revisado",
+      category: "Trabalho",
+      priority: "high",
+      tags: ["Importante", "Rotina"],
+    });
+    expect(updated.title).toBe("Título revisado");
+    expect(updated.priority).toBe("high");
+    expect(updated.tags).toEqual(["Importante", "Rotina"]);
+    await gateway.deleteTask(initial.id);
+    const dashboard = await gateway.getDashboard();
+    expect(dashboard.tasks).toHaveLength(5);
+    expect(dashboard.totalTasks).toBe(5);
+    expect(dashboard.categories.reduce((sum, item) => sum + item.count, 0)).toBe(5);
+  });
+
+  it("persists calendar event create, update, and delete in browser mode", async () => {
+    const gateway = new InMemoryDashboardGateway();
+    const created = await gateway.createCalendarEvent({
+      title: "Consulta",
+      category: "Saúde",
+      startsAt: "2025-05-24T16:00",
+      endsAt: "2025-05-24T17:00",
+      reminderMinutes: 30,
+    });
+    expect((await gateway.getDashboard()).events.some(({ id }) => id === created.id)).toBe(true);
+    await gateway.updateCalendarEvent(created.id, { title: "Consulta revisada", category: created.category, startsAt: created.startsAt, endsAt: created.endsAt, reminderMinutes: created.reminderMinutes });
+    expect((await gateway.getDashboard()).events.find(({ id }) => id === created.id)?.title).toBe("Consulta revisada");
+    await gateway.deleteCalendarEvent(created.id);
+    expect((await gateway.getDashboard()).events.some(({ id }) => id === created.id)).toBe(false);
+  });
+
+  it("marks one notification read without changing the others", async () => {
+    const gateway = new InMemoryDashboardGateway();
+    const before = await gateway.getDashboard();
+    await gateway.markNotificationRead(before.notifications[0].id);
+    const after = await gateway.getDashboard();
+    expect(after.notifications[0].isRead).toBe(true);
+    expect(after.notifications.filter(({ isRead }) => !isRead)).toHaveLength(before.notifications.filter(({ isRead }) => !isRead).length - 1);
   });
 
   it("shares browser-mode task state across gateway factory calls", async () => {

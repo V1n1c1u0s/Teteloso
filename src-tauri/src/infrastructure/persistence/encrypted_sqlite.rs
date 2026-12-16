@@ -8,6 +8,9 @@ use rusqlite::{Connection, OptionalExtension};
 use thiserror::Error;
 
 const INITIAL_SCHEMA: &str = include_str!("migrations/v1_initial_schema.sql");
+const REFERENCE_DATA_SCHEMA: &str = include_str!("migrations/v2_reference_data.sql");
+const NOTIFICATION_CATEGORY_SCHEMA: &str =
+    include_str!("migrations/v3_notification_categories.sql");
 
 #[derive(Debug, Error)]
 pub enum DatabaseError {
@@ -43,6 +46,7 @@ impl EncryptedDatabase {
 
         let connection = Connection::open(path)?;
         connection.pragma_update(None, "key", key)?;
+        connection.pragma_update(None, "foreign_keys", "ON")?;
         Self::verify_encryption(&connection)?;
         Self::migrate(&connection)?;
         Ok(Self { connection })
@@ -50,6 +54,10 @@ impl EncryptedDatabase {
 
     pub fn connection(&self) -> &Connection {
         &self.connection
+    }
+
+    pub fn connection_mut(&mut self) -> &mut Connection {
+        &mut self.connection
     }
 
     pub fn into_shared_connection(self) -> Arc<Mutex<Connection>> {
@@ -73,12 +81,20 @@ impl EncryptedDatabase {
     }
 
     fn migrate(connection: &Connection) -> Result<(), DatabaseError> {
-        let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version < 1 {
+        let mut version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        while version < 3 {
+            let next_version = version + 1;
+            let migration = match next_version {
+                1 => INITIAL_SCHEMA,
+                2 => REFERENCE_DATA_SCHEMA,
+                3 => NOTIFICATION_CATEGORY_SCHEMA,
+                _ => break,
+            };
             let transaction = connection.unchecked_transaction()?;
-            transaction.execute_batch(INITIAL_SCHEMA)?;
-            transaction.pragma_update(None, "user_version", 1)?;
+            transaction.execute_batch(migration)?;
+            transaction.pragma_update(None, "user_version", next_version)?;
             transaction.commit()?;
+            version = next_version;
         }
         Ok(())
     }
@@ -100,10 +116,14 @@ mod tests {
     fn migration_defines_initial_schema() {
         assert!(super::INITIAL_SCHEMA.contains("CREATE TABLE IF NOT EXISTS tasks"));
         assert!(super::INITIAL_SCHEMA.contains("CREATE TABLE IF NOT EXISTS notifications"));
+        assert!(super::REFERENCE_DATA_SCHEMA.contains("CREATE TABLE calendar_events"));
+        assert!(super::REFERENCE_DATA_SCHEMA.contains("CREATE TABLE task_history"));
+        assert!(super::NOTIFICATION_CATEGORY_SCHEMA
+            .contains("ALTER TABLE notifications ADD COLUMN category"));
     }
 
     #[test]
-    fn encrypted_database_applies_migration_v1() {
+    fn encrypted_database_applies_all_migrations() {
         let database = EncryptedDatabase::open(":memory:", "test-only-key").unwrap();
         let version: i64 = database
             .connection()
@@ -118,8 +138,93 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(version, 1);
+        assert_eq!(version, 3);
         assert_eq!(table_exists, 1);
+    }
+
+    #[test]
+    fn migrations_v2_and_v3_add_reference_fields_without_replacing_v1() {
+        let database = EncryptedDatabase::open(":memory:", "test-only-key").unwrap();
+        let connection = database.connection();
+        let priority_column: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM pragma_table_info('tasks') WHERE name = 'priority'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let events_table: i64 = connection.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'calendar_events'",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        let tags_table: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'task_tags'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let history_table: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'task_history'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let notification_category: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM pragma_table_info('notifications') WHERE name = 'category'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        assert_eq!(
+            (priority_column, events_table, tags_table, history_table),
+            (1, 1, 1, 1)
+        );
+        assert_eq!(notification_category, 1);
+    }
+
+    #[test]
+    fn upgrades_existing_v1_database_without_losing_user_tasks() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("existing-v1.sqlite3");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .pragma_update(None, "key", "v1-upgrade-test-only-key")
+                .unwrap();
+            connection.execute_batch(super::INITIAL_SCHEMA).unwrap();
+            connection.pragma_update(None, "user_version", 1).unwrap();
+            connection.execute("INSERT INTO tasks (id, title, category, progress, status, due_at) VALUES ('preserved-task', 'Preserve this task', 'Trabalho', 40, 'in_progress', NULL)", []).unwrap();
+            connection.execute("INSERT INTO notifications (id, title, message, severity, is_read) VALUES ('preserved-notice', 'Alerta antigo', 'Mensagem preservada', 'info', 0)", []).unwrap();
+        }
+
+        let database = EncryptedDatabase::open(&path, "v1-upgrade-test-only-key").unwrap();
+        let connection = database.connection();
+        let version: i64 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        let task: (String, i64, String) = connection
+            .query_row(
+                "SELECT title, progress, priority FROM tasks WHERE id = 'preserved-task'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        let notice_category: String = connection
+            .query_row(
+                "SELECT category FROM notifications WHERE id = 'preserved-notice'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        assert_eq!(version, 3);
+        assert_eq!(task, ("Preserve this task".into(), 40, "medium".into()));
+        assert_eq!(notice_category, "Sistema");
     }
 
     #[test]

@@ -30,6 +30,10 @@ pub enum DomainError {
     InvalidTaskDescription,
     #[error("task due date is invalid")]
     InvalidDueDate,
+    #[error("task tags must be unique, non-empty, and at most 40 characters each (maximum 10)")]
+    InvalidTaskTags,
+    #[error("calendar event date range or reminder is invalid")]
+    InvalidEventSchedule,
 }
 
 #[cfg(test)]

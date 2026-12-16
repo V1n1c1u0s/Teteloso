@@ -12,6 +12,20 @@ pub enum TaskStatus {
     Overdue,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskPriority {
+    High,
+    Medium,
+    Low,
+}
+
+impl Default for TaskPriority {
+    fn default() -> Self {
+        Self::Medium
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Task {
     pub id: String,
@@ -21,6 +35,8 @@ pub struct Task {
     pub progress: ProgressPercentage,
     pub status: TaskStatus,
     pub due_at: Option<String>,
+    pub priority: TaskPriority,
+    pub tags: Vec<String>,
 }
 
 impl Task {
@@ -72,7 +88,31 @@ impl Task {
             progress,
             status,
             due_at,
+            priority: TaskPriority::Medium,
+            tags: Vec::new(),
         })
+    }
+
+    pub fn with_metadata(
+        mut self,
+        priority: TaskPriority,
+        tags: Vec<String>,
+    ) -> Result<Self, DomainError> {
+        let tags = tags
+            .into_iter()
+            .map(|tag| tag.trim().to_owned())
+            .collect::<Vec<_>>();
+        if tags.len() > 10
+            || tags
+                .iter()
+                .any(|tag| tag.is_empty() || tag.chars().count() > 40)
+            || tags.iter().collect::<std::collections::HashSet<_>>().len() != tags.len()
+        {
+            return Err(DomainError::InvalidTaskTags);
+        }
+        self.priority = priority;
+        self.tags = tags;
+        Ok(self)
     }
 
     pub fn update_progress(&mut self, progress: ProgressPercentage) {
@@ -122,7 +162,7 @@ fn parse_datetime(value: &str) -> Option<NaiveDateTime> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Task, TaskStatus};
+    use super::{Task, TaskPriority, TaskStatus};
     use crate::domain::value_objects::{DomainError, ProgressPercentage};
 
     #[test]
@@ -135,6 +175,8 @@ mod tests {
             progress: ProgressPercentage::new(50).unwrap(),
             status: TaskStatus::InProgress,
             due_at: None,
+            priority: TaskPriority::Medium,
+            tags: Vec::new(),
         };
 
         task.try_update_progress(100).unwrap();

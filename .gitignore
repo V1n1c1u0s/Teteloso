@@ -27,6 +27,8 @@ node_modules/
 src/.next/
 src/out/
 src/coverage/
+src/test-results/
+src/playwright-report/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

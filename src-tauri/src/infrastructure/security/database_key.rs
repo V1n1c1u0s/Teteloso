@@ -49,6 +49,31 @@ impl OsDatabaseKeyProvider {
     }
 }
 
+#[cfg(debug_assertions)]
+pub struct TestProfileDatabaseKeyProvider {
+    profile: String,
+}
+
+#[cfg(debug_assertions)]
+impl TestProfileDatabaseKeyProvider {
+    pub fn new(profile: String) -> Self {
+        Self { profile }
+    }
+
+    pub fn get_existing_key(&self) -> Result<String, KeyStoreError> {
+        let store = KeyringCredentialStore::for_test_profile(&self.profile)?;
+        get_existing_key_with(&store)
+    }
+}
+
+#[cfg(debug_assertions)]
+impl DatabaseKeyProvider for TestProfileDatabaseKeyProvider {
+    fn get_or_create_key(&self) -> Result<String, KeyStoreError> {
+        let store = KeyringCredentialStore::for_test_profile(&self.profile)?;
+        get_or_create_key_with(&store)
+    }
+}
+
 struct KeyringCredentialStore {
     entry: keyring::Entry,
 }
@@ -56,6 +81,13 @@ struct KeyringCredentialStore {
 impl KeyringCredentialStore {
     fn new() -> Result<Self, KeyStoreError> {
         let entry = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
+            .map_err(|_| KeyStoreError::Unavailable)?;
+        Ok(Self { entry })
+    }
+
+    #[cfg(debug_assertions)]
+    fn for_test_profile(profile: &str) -> Result<Self, KeyStoreError> {
+        let entry = keyring::Entry::new("com.teteloso.desktop.test-profile", profile)
             .map_err(|_| KeyStoreError::Unavailable)?;
         Ok(Self { entry })
     }
@@ -198,6 +230,6 @@ mod tests {
             .unwrap();
 
         assert_eq!(first_key, persisted_key);
-        assert_eq!(version, 1);
+        assert_eq!(version, 3);
     }
 }

@@ -2,10 +2,11 @@ use chrono::{Duration, Local, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    application::use_cases::DashboardSnapshot,
+    application::use_cases::{DashboardSnapshot, PerformancePoint},
     domain::{
+        calendar_event::CalendarEvent,
         notification::Severity,
-        task::{Task, TaskStatus},
+        task::{Task, TaskPriority, TaskStatus},
     },
 };
 
@@ -20,6 +21,8 @@ pub struct TaskDto {
     pub status: TaskStatus,
     pub due_label: String,
     pub due_at: String,
+    pub priority: TaskPriority,
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -29,6 +32,10 @@ pub struct CreateTaskRequestDto {
     pub description: Option<String>,
     pub category: String,
     pub due_at: Option<String>,
+    #[serde(default)]
+    pub priority: TaskPriority,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 impl From<CreateTaskRequestDto> for crate::application::use_cases::CreateTaskInput {
@@ -38,6 +45,8 @@ impl From<CreateTaskRequestDto> for crate::application::use_cases::CreateTaskInp
             description: request.description,
             category: request.category,
             due_at: request.due_at,
+            priority: request.priority,
+            tags: request.tags,
         }
     }
 }
@@ -48,9 +57,60 @@ pub struct NotificationDto {
     pub id: String,
     pub title: String,
     pub message: String,
+    pub category: String,
     pub severity: Severity,
     pub is_read: bool,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarEventDto {
+    pub id: String,
+    pub title: String,
+    pub category: String,
+    pub description: Option<String>,
+    pub starts_at: String,
+    pub ends_at: String,
+    pub reminder_minutes: Option<u16>,
+}
+
+impl From<CalendarEvent> for CalendarEventDto {
+    fn from(event: CalendarEvent) -> Self {
+        Self {
+            id: event.id,
+            title: event.title,
+            category: event.category,
+            description: event.description,
+            starts_at: event.starts_at,
+            ends_at: event.ends_at,
+            reminder_minutes: event.reminder_minutes,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarEventRequestDto {
+    pub title: String,
+    pub category: String,
+    pub description: Option<String>,
+    pub starts_at: String,
+    pub ends_at: String,
+    pub reminder_minutes: Option<u16>,
+}
+
+impl From<CalendarEventRequestDto> for crate::application::use_cases::CalendarEventInput {
+    fn from(request: CalendarEventRequestDto) -> Self {
+        Self {
+            title: request.title,
+            category: request.category,
+            description: request.description,
+            starts_at: request.starts_at,
+            ends_at: request.ends_at,
+            reminder_minutes: request.reminder_minutes,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -78,11 +138,14 @@ pub struct DashboardDto {
     pub overdue_tasks: usize,
     pub completion_rate: f64,
     pub weekly_change: f64,
+    pub weekly_comparison_available: bool,
     pub historical_data_available: bool,
     pub tasks: Vec<TaskDto>,
     pub categories: Vec<CategoryMetricDto>,
     pub notifications: Vec<NotificationDto>,
     pub upcoming_tasks: Vec<TaskDto>,
+    pub events: Vec<CalendarEventDto>,
+    pub history: Vec<PerformancePoint>,
     pub system_health: SystemHealthDto,
 }
 
@@ -97,6 +160,7 @@ impl From<DashboardSnapshot> for DashboardDto {
             overdue_tasks: snapshot.overdue_tasks,
             completion_rate: snapshot.completion_rate,
             weekly_change: snapshot.weekly_change,
+            weekly_comparison_available: snapshot.weekly_comparison_available,
             historical_data_available: snapshot.historical_data_available,
             tasks: snapshot
                 .tasks
@@ -120,6 +184,7 @@ impl From<DashboardSnapshot> for DashboardDto {
                     id: notification.id,
                     title: notification.title,
                     message: notification.message,
+                    category: notification.category,
                     severity: notification.severity,
                     is_read: notification.is_read,
                     created_at: notification.created_at,
@@ -130,6 +195,12 @@ impl From<DashboardSnapshot> for DashboardDto {
                 .into_iter()
                 .map(|task| task_to_dto(task, now))
                 .collect(),
+            events: snapshot
+                .events
+                .into_iter()
+                .map(CalendarEventDto::from)
+                .collect(),
+            history: snapshot.history,
             system_health: SystemHealthDto {
                 database_status: snapshot.system_health.database_status,
                 last_backup: snapshot
@@ -153,6 +224,8 @@ pub fn task_to_dto(task: Task, now: NaiveDateTime) -> TaskDto {
         status: task.status,
         due_label: format_due_label(&due_at, task.status, now),
         due_at,
+        priority: task.priority,
+        tags: task.tags,
     }
 }
 
@@ -243,6 +316,7 @@ mod tests {
             overdue_tasks: 0,
             completion_rate: 0.0,
             weekly_change: 0.0,
+            weekly_comparison_available: false,
             historical_data_available: false,
             tasks: Vec::new(),
             categories: Vec::new(),
@@ -250,11 +324,14 @@ mod tests {
                 id: "notice-1".into(),
                 title: "Backup".into(),
                 message: "Concluído".into(),
+                category: "Sistema".into(),
                 severity: crate::domain::notification::Severity::Success,
                 is_read: false,
                 created_at: "2026-12-14 10:00:00".into(),
             }],
             upcoming_tasks: Vec::new(),
+            events: Vec::new(),
+            history: Vec::new(),
             system_health: super::SystemHealthDto {
                 database_status: "available".into(),
                 last_backup: None,

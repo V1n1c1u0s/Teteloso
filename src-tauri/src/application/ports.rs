@@ -1,9 +1,31 @@
-use crate::domain::{notification::Notification, task::Task};
+use crate::domain::{calendar_event::CalendarEvent, notification::Notification, task::Task};
 
 pub trait TaskRepository {
     fn list_tasks(&self) -> Result<Vec<Task>, ApplicationError>;
     fn get_task(&self, id: &str) -> Result<Option<Task>, ApplicationError>;
     fn save_task(&self, task: &Task) -> Result<(), ApplicationError>;
+    fn save_task_at(&self, task: &Task, _recorded_at: &str) -> Result<(), ApplicationError> {
+        self.save_task(task)
+    }
+    fn delete_task(&self, _id: &str) -> Result<(), ApplicationError> {
+        Err(ApplicationError::NotFound)
+    }
+    fn list_history(&self) -> Result<Vec<TaskHistoryEntry>, ApplicationError> {
+        Ok(Vec::new())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskHistoryEntry {
+    pub status: String,
+    pub recorded_at: String,
+}
+
+pub trait CalendarEventRepository {
+    fn list_events(&self) -> Result<Vec<CalendarEvent>, ApplicationError>;
+    fn insert_event(&self, event: &CalendarEvent) -> Result<(), ApplicationError>;
+    fn save_event(&self, event: &CalendarEvent) -> Result<(), ApplicationError>;
+    fn delete_event(&self, id: &str) -> Result<(), ApplicationError>;
 }
 
 pub trait TaskCreationRepository {
@@ -17,6 +39,8 @@ pub trait TaskCreationRepository {
 pub trait NotificationRepository {
     fn list_notifications(&self) -> Result<Vec<Notification>, ApplicationError>;
     fn mark_all_read(&self) -> Result<(), ApplicationError>;
+    fn mark_read(&self, id: &str) -> Result<(), ApplicationError>;
+    fn delete_notification(&self, id: &str) -> Result<(), ApplicationError>;
 }
 
 pub trait SystemHealthProvider {

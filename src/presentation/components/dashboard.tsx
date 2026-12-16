@@ -69,7 +69,7 @@ export function Dashboard() {
   const monthLabel = calendarDate.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
 
   return (
-    <AppShell activeView="Dashboard" systemHealth={data.systemHealth} notifications={data.notifications} searchableTasks={[...data.tasks, ...data.upcomingTasks]}>
+    <AppShell activeView="Dashboard" systemHealth={data.systemHealth} notifications={data.notifications} searchableTasks={[...data.tasks, ...data.upcomingTasks]} searchableEvents={data.events}>
       {loadError && <div className="load-error" role="alert">{loadError} <button onClick={() => void loadDashboard()} type="button">Tentar novamente</button></div>}
         <div className="dashboard-content">
           <section className="main-column" aria-label="Resumo do dashboard">
@@ -107,25 +107,31 @@ function KpiCard({ title, value, trend, icon, tone }: { title: string; value: st
 }
 
 function PerformancePanel({ data }: { data: DashboardDto }) {
+  const points = data.history.slice(-7);
+  const chartX = (index: number) => points.length < 2 ? 38 : 38 + index * (627 / (points.length - 1));
+  const dailyTotal = (point: DashboardDto["history"][number]) => point.completed + point.inProgress + point.overdue;
+  const chartY = (value: number, point: DashboardDto["history"][number]) => {
+    const total = dailyTotal(point);
+    return 202 - (total ? value / total : 0) * 180;
+  };
+  const linePoints = (key: "completed" | "inProgress" | "overdue") => points.map((point, index) => `${chartX(index)},${chartY(point[key], point)}`).join(" ");
+  const fillPoints = points.length ? `${chartX(0)},202 ${linePoints("completed")} ${chartX(points.length - 1)},202` : "";
   return (
     <section className="performance-panel panel">
-      <div className="panel-heading"><h2>DESEMPENHO DAS TAREFAS</h2><span className="history-note">Visualização ilustrativa — sem histórico local</span><button className="dots-button" aria-label="Mais opções" type="button">⠿</button></div>
+      <div className="panel-heading"><h2>DESEMPENHO DAS TAREFAS</h2>{!data.historicalDataAvailable && <span className="history-note">Sem histórico local</span>}<button className="dots-button" aria-label="Mais opções" type="button">⠿</button></div>
       <div className="performance-content">
         <div className="chart-wrap">
           <div className="chart-legend"><span className="legend-complete">Concluídas</span><span className="legend-progress">Em Andamento</span><span className="legend-late">Atrasadas</span></div>
-          <svg className="performance-chart" viewBox="0 0 680 245" role="img" aria-label="Visualização ilustrativa; não representa histórico real de tarefas">
+          <svg className="performance-chart" viewBox="0 0 680 245" role="img" aria-label={data.historicalDataAvailable ? "Distribuição de atualizações reais de tarefas por dia" : "Sem histórico de tarefas disponível"}>
             <defs><linearGradient id="chart-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#00e4d1" stopOpacity=".22" /><stop offset="1" stopColor="#00e4d1" stopOpacity="0" /></linearGradient></defs>
             {[22, 67, 112, 157, 202].map((y) => <line key={y} x1="38" x2="665" y1={y} y2={y} className="chart-grid-line" />)}
             {[38, 142, 246, 350, 454, 558, 665].map((x) => <line key={x} x1={x} x2={x} y1="22" y2="202" className="chart-grid-line vertical" />)}
-            <polygon points="38,75 142,112 246,74 298,90 350,50 402,28 454,73 506,66 558,77 610,50 665,24 665,202 38,202" fill="url(#chart-fill)" />
-            <polyline points="38,75 142,112 246,74 298,90 350,50 402,28 454,73 506,66 558,77 610,50 665,24" className="chart-line complete-line" />
-            <polyline points="38,151 142,132 246,144 298,147 350,145 402,132 454,119 506,144 558,122 610,126 665,110" className="chart-line progress-line" />
-            <polyline points="38,184 142,184 246,165 298,173 350,176 402,181 454,188 506,177 558,163 610,153 665,140" className="chart-line late-line" />
-            {["18/05", "19/05", "20/05", "21/05", "22/05", "23/05", "24/05"].map((day, index) => <text key={day} x={38 + index * 104} y="229" className="chart-axis-label" textAnchor="middle">{day}</text>)}
+            {data.historicalDataAvailable && <><polygon points={fillPoints} fill="url(#chart-fill)" /><polyline points={linePoints("completed")} className="chart-line complete-line" /><polyline points={linePoints("inProgress")} className="chart-line progress-line" /><polyline points={linePoints("overdue")} className="chart-line late-line" />{points.map((point, index) => <text key={point.date} x={chartX(index)} y="229" className="chart-axis-label" textAnchor="middle">{point.date.slice(5).replace("-", "/")}</text>)}</>}
+            {!data.historicalDataAvailable && <text x="350" y="115" className="chart-axis-label" textAnchor="middle">O histórico será exibido após registrar atividades.</text>}
             {[100, 80, 60, 40, 20].map((value, index) => <text key={value} x="25" y={26 + index * 44} className="chart-axis-label" textAnchor="end">{value}</text>)}
           </svg>
         </div>
-        <div className="completion-gauge"><h3>TAXA DE CONCLUSÃO</h3><div className="gauge-ring"><div><strong>{data.completionRate.toFixed(1)}<small>%</small></strong></div></div><p>{data.historicalDataAvailable ? `${data.weeklyChange}% vs semana anterior` : "Sem histórico para comparar"}</p></div>
+        <div className="completion-gauge"><h3>TAXA DE CONCLUSÃO</h3><div className="gauge-ring"><div><strong>{data.completionRate.toFixed(1)}<small>%</small></strong></div></div><p>{data.weeklyComparisonAvailable ? `${data.weeklyChange}% vs semana anterior` : "Sem histórico para comparar"}</p></div>
       </div>
     </section>
   );
@@ -207,7 +213,7 @@ function NotificationsPanel({ notifications, onMarkAll }: { notifications: Notif
         const Icon = icons[notification.severity];
         return <article className={`notification-item severity-${notification.severity} ${notification.isRead ? "read" : ""}`} key={notification.id}><span className="notification-icon"><Icon size={18} /></span><div><strong>{notification.title}</strong><small>{notification.message}</small>{notification.createdAt && <time>{formatNotificationTimestamp(notification.createdAt)}</time>}</div><i /></article>;
       })}</div>
-      <a className="panel-footer-link" href="#notificacoes">VER TODAS AS NOTIFICAÇÕES <ChevronRight size={14} /></a>
+      <Link className="panel-footer-link" href="/notificacoes">VER TODAS AS NOTIFICAÇÕES <ChevronRight size={14} /></Link>
     </section>
   );
 }

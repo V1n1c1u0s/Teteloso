@@ -4,12 +4,13 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::{
     application::ports::{
-        ApplicationError, NotificationRepository, SystemHealth, SystemHealthProvider,
-        TaskCreationRepository, TaskRepository,
+        ApplicationError, CalendarEventRepository, NotificationRepository, SystemHealth,
+        SystemHealthProvider, TaskCreationRepository, TaskHistoryEntry, TaskRepository,
     },
     domain::{
+        calendar_event::CalendarEvent,
         notification::{Notification, Severity},
-        task::{Task, TaskStatus},
+        task::{Task, TaskPriority, TaskStatus},
         value_objects::ProgressPercentage,
     },
 };
@@ -26,10 +27,28 @@ impl SqliteTaskRepository {
 }
 
 impl TaskRepository for SqliteTaskRepository {
+    fn list_history(&self) -> Result<Vec<TaskHistoryEntry>, ApplicationError> {
+        let connection = lock_connection(&self.connection)?;
+        let mut statement = connection
+            .prepare("SELECT status, recorded_at FROM task_history ORDER BY recorded_at")
+            .map_err(repository_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(TaskHistoryEntry {
+                    status: row.get(0)?,
+                    recorded_at: row.get(1)?,
+                })
+            })
+            .map_err(repository_error)?;
+        rows.map(|row| row.map_err(repository_error)).collect()
+    }
+
     fn list_tasks(&self) -> Result<Vec<Task>, ApplicationError> {
         let connection = lock_connection(&self.connection)?;
         let mut statement = connection.prepare(
-            "SELECT id, title, description, category, progress, status, due_at FROM tasks ORDER BY COALESCE(datetime(due_at), '9999-12-31'), id",
+            "SELECT id, title, description, category, progress, status, due_at, priority,
+                    COALESCE((SELECT group_concat(tag, char(31)) FROM task_tags WHERE task_id = tasks.id), '')
+             FROM tasks ORDER BY COALESCE(datetime(due_at), '9999-12-31'), id",
         ).map_err(repository_error)?;
         let rows = statement
             .query_map([], |row| {
@@ -41,12 +60,14 @@ impl TaskRepository for SqliteTaskRepository {
                     row.get::<_, i64>(4)?,
                     row.get::<_, String>(5)?,
                     row.get::<_, Option<String>>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, String>(8)?,
                 ))
             })
             .map_err(repository_error)?;
 
         rows.map(|row| {
-            let (id, title, description, category, progress, status, due_at) =
+            let (id, title, description, category, progress, status, due_at, priority, tags) =
                 row.map_err(repository_error)?;
             let progress = u8::try_from(progress)
                 .ok()
@@ -57,6 +78,9 @@ impl TaskRepository for SqliteTaskRepository {
             let status = parse_task_status(&status).ok_or_else(|| {
                 ApplicationError::InvalidData(format!("task {id} has invalid status"))
             })?;
+            let priority = parse_task_priority(&priority).ok_or_else(|| {
+                ApplicationError::InvalidData(format!("task {id} has invalid priority"))
+            })?;
             Ok(Task {
                 id,
                 title,
@@ -65,6 +89,12 @@ impl TaskRepository for SqliteTaskRepository {
                 progress,
                 status,
                 due_at,
+                priority,
+                tags: if tags.is_empty() {
+                    Vec::new()
+                } else {
+                    tags.split('\u{1f}').map(str::to_owned).collect()
+                },
             })
         })
         .collect()
@@ -75,11 +105,104 @@ impl TaskRepository for SqliteTaskRepository {
     }
 
     fn save_task(&self, task: &Task) -> Result<(), ApplicationError> {
-        let connection = lock_connection(&self.connection)?;
-        let changed = connection.execute(
-            "UPDATE tasks SET title = ?1, description = ?2, category = ?3, progress = ?4, status = ?5, due_at = ?6, updated_at = CURRENT_TIMESTAMP WHERE id = ?7",
-            rusqlite::params![task.title, task.description, task.category, task.progress.value(), task_status_value(task.status), task.due_at, task.id],
+        self.save_task_at(
+            task,
+            &chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        )
+    }
+
+    fn save_task_at(&self, task: &Task, recorded_at: &str) -> Result<(), ApplicationError> {
+        let mut connection = lock_connection(&self.connection)?;
+        let transaction = connection.transaction().map_err(repository_error)?;
+        let changed = transaction.execute(
+            "UPDATE tasks SET title = ?1, description = ?2, category = ?3, progress = ?4, status = ?5, due_at = ?6, priority = ?7, updated_at = ?8 WHERE id = ?9",
+            rusqlite::params![task.title, task.description, task.category, task.progress.value(), task_status_value(task.status), task.due_at, task_priority_value(task.priority), recorded_at, task.id],
         ).map_err(repository_error)?;
+        if changed == 0 {
+            return Err(ApplicationError::NotFound);
+        }
+        transaction
+            .execute("DELETE FROM task_tags WHERE task_id = ?1", [&task.id])
+            .map_err(repository_error)?;
+        for tag in &task.tags {
+            transaction
+                .execute(
+                    "INSERT INTO task_tags (task_id, tag) VALUES (?1, ?2)",
+                    rusqlite::params![task.id, tag],
+                )
+                .map_err(repository_error)?;
+        }
+        transaction.execute(
+            "INSERT INTO task_history (id, task_id, progress, status, recorded_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![uuid::Uuid::new_v4().to_string(), task.id, task.progress.value(), task_status_value(task.status), recorded_at],
+        ).map_err(repository_error)?;
+        transaction.commit().map_err(repository_error)?;
+        Ok(())
+    }
+
+    fn delete_task(&self, id: &str) -> Result<(), ApplicationError> {
+        let connection = lock_connection(&self.connection)?;
+        let changed = connection
+            .execute("DELETE FROM tasks WHERE id = ?1", [id])
+            .map_err(repository_error)?;
+        if changed == 0 {
+            return Err(ApplicationError::NotFound);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub struct SqliteCalendarEventRepository {
+    connection: Arc<Mutex<Connection>>,
+}
+
+impl SqliteCalendarEventRepository {
+    pub fn new(connection: Arc<Mutex<Connection>>) -> Self {
+        Self { connection }
+    }
+}
+
+impl CalendarEventRepository for SqliteCalendarEventRepository {
+    fn list_events(&self) -> Result<Vec<CalendarEvent>, ApplicationError> {
+        let connection = lock_connection(&self.connection)?;
+        let mut statement = connection.prepare("SELECT id, title, category, description, starts_at, ends_at, reminder_minutes FROM calendar_events ORDER BY starts_at, id").map_err(repository_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(CalendarEvent {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    category: row.get(2)?,
+                    description: row.get(3)?,
+                    starts_at: row.get(4)?,
+                    ends_at: row.get(5)?,
+                    reminder_minutes: row.get(6)?,
+                })
+            })
+            .map_err(repository_error)?;
+        rows.map(|row| row.map_err(repository_error)).collect()
+    }
+
+    fn insert_event(&self, event: &CalendarEvent) -> Result<(), ApplicationError> {
+        let connection = lock_connection(&self.connection)?;
+        connection.execute("INSERT INTO calendar_events (id, title, category, description, starts_at, ends_at, reminder_minutes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", rusqlite::params![event.id, event.title, event.category, event.description, event.starts_at, event.ends_at, event.reminder_minutes]).map_err(repository_error)?;
+        Ok(())
+    }
+
+    fn save_event(&self, event: &CalendarEvent) -> Result<(), ApplicationError> {
+        let connection = lock_connection(&self.connection)?;
+        let changed = connection.execute("UPDATE calendar_events SET title = ?1, category = ?2, description = ?3, starts_at = ?4, ends_at = ?5, reminder_minutes = ?6, updated_at = CURRENT_TIMESTAMP WHERE id = ?7", rusqlite::params![event.title, event.category, event.description, event.starts_at, event.ends_at, event.reminder_minutes, event.id]).map_err(repository_error)?;
+        if changed == 0 {
+            return Err(ApplicationError::NotFound);
+        }
+        Ok(())
+    }
+
+    fn delete_event(&self, id: &str) -> Result<(), ApplicationError> {
+        let connection = lock_connection(&self.connection)?;
+        let changed = connection
+            .execute("DELETE FROM calendar_events WHERE id = ?1", [id])
+            .map_err(repository_error)?;
         if changed == 0 {
             return Err(ApplicationError::NotFound);
         }
@@ -96,12 +219,24 @@ impl TaskCreationRepository for SqliteTaskRepository {
         let mut connection = lock_connection(&self.connection)?;
         let transaction = connection.transaction().map_err(repository_error)?;
         transaction.execute(
-            "INSERT INTO tasks (id, title, description, category, progress, status, due_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            rusqlite::params![task.id, task.title, task.description, task.category, task.progress.value(), task_status_value(task.status), task.due_at],
+            "INSERT INTO tasks (id, title, description, category, progress, status, due_at, priority, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+            rusqlite::params![task.id, task.title, task.description, task.category, task.progress.value(), task_status_value(task.status), task.due_at, task_priority_value(task.priority), notification.created_at],
+        ).map_err(repository_error)?;
+        for tag in &task.tags {
+            transaction
+                .execute(
+                    "INSERT INTO task_tags (task_id, tag) VALUES (?1, ?2)",
+                    rusqlite::params![task.id, tag],
+                )
+                .map_err(repository_error)?;
+        }
+        transaction.execute(
+            "INSERT INTO task_history (id, task_id, progress, status, recorded_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![uuid::Uuid::new_v4().to_string(), task.id, task.progress.value(), task_status_value(task.status), notification.created_at],
         ).map_err(repository_error)?;
         transaction.execute(
-            "INSERT INTO notifications (id, title, message, severity, is_read, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            rusqlite::params![notification.id, notification.title, notification.message, severity_value(notification.severity), notification.is_read, notification.created_at],
+            "INSERT INTO notifications (id, title, message, category, severity, is_read, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            rusqlite::params![notification.id, notification.title, notification.message, notification.category, severity_value(notification.severity), notification.is_read, notification.created_at],
         ).map_err(repository_error)?;
         transaction.commit().map_err(repository_error)?;
         Ok(())
@@ -123,7 +258,7 @@ impl NotificationRepository for SqliteNotificationRepository {
     fn list_notifications(&self) -> Result<Vec<Notification>, ApplicationError> {
         let connection = lock_connection(&self.connection)?;
         let mut statement = connection.prepare(
-            "SELECT id, title, message, severity, is_read, created_at FROM notifications ORDER BY datetime(created_at) DESC, id",
+            "SELECT id, title, message, category, severity, is_read, created_at FROM notifications ORDER BY datetime(created_at) DESC, id",
         ).map_err(repository_error)?;
         let rows = statement
             .query_map([], |row| {
@@ -132,14 +267,15 @@ impl NotificationRepository for SqliteNotificationRepository {
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
-                    row.get::<_, bool>(4)?,
-                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, bool>(5)?,
+                    row.get::<_, String>(6)?,
                 ))
             })
             .map_err(repository_error)?;
 
         rows.map(|row| {
-            let (id, title, message, severity, is_read, created_at) =
+            let (id, title, message, category, severity, is_read, created_at) =
                 row.map_err(repository_error)?;
             let severity = parse_severity(&severity).ok_or_else(|| {
                 ApplicationError::InvalidData(format!("notification {id} has invalid severity"))
@@ -148,6 +284,7 @@ impl NotificationRepository for SqliteNotificationRepository {
                 id,
                 title,
                 message,
+                category,
                 severity,
                 is_read,
                 created_at,
@@ -161,6 +298,28 @@ impl NotificationRepository for SqliteNotificationRepository {
         connection
             .execute("UPDATE notifications SET is_read = 1 WHERE is_read = 0", [])
             .map_err(repository_error)?;
+        Ok(())
+    }
+
+    fn mark_read(&self, id: &str) -> Result<(), ApplicationError> {
+        let connection = lock_connection(&self.connection)?;
+        let changed = connection
+            .execute("UPDATE notifications SET is_read = 1 WHERE id = ?1", [id])
+            .map_err(repository_error)?;
+        if changed == 0 {
+            return Err(ApplicationError::NotFound);
+        }
+        Ok(())
+    }
+
+    fn delete_notification(&self, id: &str) -> Result<(), ApplicationError> {
+        let connection = lock_connection(&self.connection)?;
+        let changed = connection
+            .execute("DELETE FROM notifications WHERE id = ?1", [id])
+            .map_err(repository_error)?;
+        if changed == 0 {
+            return Err(ApplicationError::NotFound);
+        }
         Ok(())
     }
 }
@@ -226,6 +385,23 @@ fn parse_task_status(value: &str) -> Option<TaskStatus> {
     }
 }
 
+fn parse_task_priority(value: &str) -> Option<TaskPriority> {
+    match value {
+        "high" => Some(TaskPriority::High),
+        "medium" => Some(TaskPriority::Medium),
+        "low" => Some(TaskPriority::Low),
+        _ => None,
+    }
+}
+
+fn task_priority_value(priority: TaskPriority) -> &'static str {
+    match priority {
+        TaskPriority::High => "high",
+        TaskPriority::Medium => "medium",
+        TaskPriority::Low => "low",
+    }
+}
+
 fn parse_severity(value: &str) -> Option<Severity> {
     match value {
         "success" => Some(Severity::Success),
@@ -256,14 +432,19 @@ fn severity_value(severity: Severity) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{SqliteNotificationRepository, SqliteSystemHealthProvider, SqliteTaskRepository};
+    use super::{
+        SqliteCalendarEventRepository, SqliteNotificationRepository, SqliteSystemHealthProvider,
+        SqliteTaskRepository,
+    };
     use crate::{
         application::ports::{
-            NotificationRepository, SystemHealthProvider, TaskCreationRepository, TaskRepository,
+            CalendarEventRepository, NotificationRepository, SystemHealthProvider,
+            TaskCreationRepository, TaskRepository,
         },
         domain::{
+            calendar_event::CalendarEvent,
             notification::{Notification, Severity},
-            task::Task,
+            task::{Task, TaskPriority},
             value_objects::ProgressPercentage,
         },
         infrastructure::persistence::encrypted_sqlite::EncryptedDatabase,
@@ -320,11 +501,14 @@ mod tests {
             None,
             now,
         )
+        .unwrap()
+        .with_metadata(TaskPriority::High, vec!["Sprint".into(), "Urgente".into()])
         .unwrap();
         let notification = Notification {
             id: "notice-write".into(),
             title: "Nova tarefa criada".into(),
             message: "Write report foi adicionada às tarefas.".into(),
+            category: "Tarefas".into(),
             severity: Severity::Info,
             is_read: false,
             created_at: "2026-12-14 12:00:00".into(),
@@ -337,9 +521,12 @@ mod tests {
             repository.get_task("task-write").unwrap(),
             Some(task.clone())
         );
+        assert_eq!(repository.list_history().unwrap().len(), 1);
         let mut updated = task;
         updated.update_progress_at(ProgressPercentage::new(100).unwrap(), now);
-        repository.save_task(&updated).unwrap();
+        repository
+            .save_task_at(&updated, "2026-12-14 13:00:00")
+            .unwrap();
 
         drop(repository);
         drop(connection);
@@ -352,11 +539,92 @@ mod tests {
             repository.get_task("task-write").unwrap().unwrap().status,
             crate::domain::task::TaskStatus::Completed
         );
+        let saved_task = repository.get_task("task-write").unwrap().unwrap();
+        assert_eq!(saved_task.priority, TaskPriority::High);
+        assert_eq!(saved_task.tags, vec!["Sprint", "Urgente"]);
+        assert_eq!(repository.list_history().unwrap().len(), 2);
         let notifications = SqliteNotificationRepository::new(connection)
             .list_notifications()
             .unwrap();
         assert_eq!(notifications.len(), 1);
         assert_eq!(notifications[0].severity, Severity::Info);
+    }
+
+    #[test]
+    fn calendar_events_persist_update_delete_and_sort() {
+        let connection = database();
+        let repository = SqliteCalendarEventRepository::new(connection);
+        let event = CalendarEvent::create(
+            "event-1".into(),
+            "Reunião do Projeto".into(),
+            "Trabalho".into(),
+            None,
+            "2025-05-24T14:00".into(),
+            "2025-05-24T15:00".into(),
+            Some(30),
+        )
+        .unwrap();
+        repository.insert_event(&event).unwrap();
+        assert_eq!(repository.list_events().unwrap(), vec![event.clone()]);
+        let updated = CalendarEvent {
+            title: "Reunião semanal".into(),
+            ..event
+        };
+        repository.save_event(&updated).unwrap();
+        assert_eq!(
+            repository.list_events().unwrap()[0].title,
+            "Reunião semanal"
+        );
+        repository.delete_event("event-1").unwrap();
+        assert!(repository.list_events().unwrap().is_empty());
+    }
+
+    #[test]
+    fn deleting_task_cascades_tags_and_history_but_keeps_notifications() {
+        let connection = database();
+        let repository = SqliteTaskRepository::new(connection.clone());
+        let now = chrono::NaiveDate::from_ymd_opt(2025, 5, 24)
+            .unwrap()
+            .and_hms_opt(14, 0, 0)
+            .unwrap();
+        let task = Task::create(
+            "delete-me".into(),
+            "Tarefa de teste".into(),
+            None,
+            "Trabalho".into(),
+            None,
+            now,
+        )
+        .unwrap()
+        .with_metadata(TaskPriority::High, vec!["Urgente".into()])
+        .unwrap();
+        let notification = Notification {
+            id: "keep-notice".into(),
+            title: "Criada".into(),
+            message: "Tarefa criada".into(),
+            category: "Tarefas".into(),
+            severity: Severity::Info,
+            is_read: false,
+            created_at: "2025-05-24 14:00:00".into(),
+        };
+        repository
+            .create_task_with_notification(&task, &notification)
+            .unwrap();
+        repository.delete_task(&task.id).unwrap();
+        let connection = connection.lock().unwrap();
+        let dependents: (i64, i64, i64) = connection.query_row(
+            "SELECT (SELECT count(*) FROM tasks WHERE id = 'delete-me'), (SELECT count(*) FROM task_tags WHERE task_id = 'delete-me'), (SELECT count(*) FROM task_history WHERE task_id = 'delete-me')",
+            [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        let notices: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM notifications WHERE id = 'keep-notice'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(dependents, (0, 0, 0));
+        assert_eq!(notices, 1);
     }
 
     #[test]
@@ -381,6 +649,7 @@ mod tests {
             id: "duplicate".into(),
             title: "Duplicate".into(),
             message: "Should fail".into(),
+            category: "Tarefas".into(),
             severity: Severity::Info,
             is_read: false,
             created_at: "2026-12-14 12:00:00".into(),
@@ -405,6 +674,7 @@ mod tests {
             connection.execute("INSERT INTO backups (id, completed_at, status) VALUES ('b1', '2026-12-14 02:15:00', 'completed')", []).unwrap();
         }
         let repository = SqliteNotificationRepository::new(connection.clone());
+        repository.mark_read("n1").unwrap();
         repository.mark_all_read().unwrap();
         drop(repository);
         drop(connection);

@@ -1,4 +1,4 @@
-import type { CreateTaskInput, DashboardDto, TaskDto, TaskStatus } from "@/domain/dashboard-dto";
+import type { CalendarEventDto, CalendarEventInput, CreateTaskInput, DashboardDto, TaskDto, TaskStatus, UpdateTaskInput } from "@/domain/dashboard-dto";
 import type { DashboardGateway } from "@/application/ports/dashboard-gateway";
 import { dashboardSeed } from "@/infrastructure/dashboard-seed";
 
@@ -16,6 +16,16 @@ export class InMemoryDashboardGateway implements DashboardGateway {
     };
   }
 
+  async markNotificationRead(notificationId: string): Promise<void> {
+    if (!this.snapshot.notifications.some(({ id }) => id === notificationId)) throw new Error("Notificação não encontrada.");
+    this.snapshot = { ...this.snapshot, notifications: this.snapshot.notifications.map((item) => item.id === notificationId ? { ...item, isRead: true } : item) };
+  }
+
+  async deleteNotification(notificationId: string): Promise<void> {
+    if (!this.snapshot.notifications.some(({ id }) => id === notificationId)) throw new Error("Notificação não encontrada.");
+    this.snapshot = { ...this.snapshot, notifications: this.snapshot.notifications.filter(({ id }) => id !== notificationId) };
+  }
+
   async createTask(input: CreateTaskInput): Promise<TaskDto> {
     const title = input.title.trim();
     const categoryName = input.category.trim();
@@ -23,6 +33,8 @@ export class InMemoryDashboardGateway implements DashboardGateway {
     if (!title || title.length > 120) throw new Error("O título é obrigatório e deve ter até 120 caracteres.");
     if (!categoryName || categoryName.length > 60) throw new Error("A categoria é obrigatória e deve ter até 60 caracteres.");
     if (description && description.length > 1000) throw new Error("A descrição deve ter até 1000 caracteres.");
+    const tags = [...new Set((input.tags ?? []).map((tag) => tag.trim()).filter(Boolean))];
+    if (tags.length > 10 || tags.some((tag) => tag.length > 40) || tags.length !== (input.tags ?? []).length) throw new Error("Informe até 10 tags únicas, com até 40 caracteres cada.");
     const dueAt = input.dueAt?.trim() || "";
     if (dueAt && Number.isNaN(new Date(dueAt).getTime())) throw new Error("A data informada é inválida.");
     const status = getTaskStatus(0, dueAt);
@@ -35,6 +47,8 @@ export class InMemoryDashboardGateway implements DashboardGateway {
       status,
       dueAt,
       dueLabel: formatDueLabel(dueAt, status),
+      priority: input.priority ?? "medium",
+      tags,
     };
     const timestamp = new Date().toISOString();
     const category = this.snapshot.categories.find(({ name }) => name === task.category);
@@ -54,11 +68,13 @@ export class InMemoryDashboardGateway implements DashboardGateway {
         id: globalThis.crypto?.randomUUID?.() ?? `notice-${Date.now()}-${Math.random()}`,
         title: "Nova tarefa criada",
         message: `${task.title} foi adicionada às tarefas.`,
+        category: "Tarefas",
         severity: "info",
         isRead: false,
         createdAt: timestamp,
       }, ...this.snapshot.notifications],
     };
+    this.snapshot = recordHistory(this.snapshot, task.status);
     return structuredClone(task);
   }
 
@@ -83,9 +99,88 @@ export class InMemoryDashboardGateway implements DashboardGateway {
       inProgressTasks: this.snapshot.inProgressTasks + statusDelta("inProgressTasks"),
       overdueTasks: this.snapshot.overdueTasks + statusDelta("overdueTasks"),
       completionRate: (this.snapshot.completedTasks + statusDelta("completedTasks")) / this.snapshot.totalTasks * 100,
+      history: appendStatusHistory(this.snapshot.history, status),
     };
     return structuredClone(updated);
   }
+
+  async updateTask(taskId: string, input: UpdateTaskInput): Promise<TaskDto> {
+    const existing = this.snapshot.tasks.find(({ id }) => id === taskId);
+    if (!existing) throw new Error("Tarefa não encontrada.");
+    const title = input.title.trim();
+    const category = input.category.trim();
+    const description = input.description?.trim() || null;
+    const dueAt = input.dueAt?.trim() || "";
+    const tags = [...new Set((input.tags ?? []).map((tag) => tag.trim()).filter(Boolean))];
+    if (!title || title.length > 120 || !category || category.length > 60 || (description?.length ?? 0) > 1000) throw new Error("Verifique o título, a categoria e a descrição.");
+    if (tags.length > 10 || tags.some((tag) => tag.length > 40) || tags.length !== (input.tags ?? []).length) throw new Error("Informe até 10 tags únicas, com até 40 caracteres cada.");
+    if (dueAt && Number.isNaN(new Date(dueAt).getTime())) throw new Error("A data informada é inválida.");
+    const updated = { ...existing, title, category, description, dueAt, priority: input.priority ?? "medium", tags, status: getTaskStatus(existing.progress, dueAt), dueLabel: formatDueLabel(dueAt, getTaskStatus(existing.progress, dueAt)) };
+    this.snapshot = recordHistory(recalculate(this.snapshot, this.snapshot.tasks.map((task) => task.id === taskId ? updated : task)), updated.status);
+    return structuredClone(updated);
+  }
+
+  async deleteTask(taskId: string): Promise<void> {
+    if (!this.snapshot.tasks.some(({ id }) => id === taskId)) throw new Error("Tarefa não encontrada.");
+    this.snapshot = recalculate(this.snapshot, this.snapshot.tasks.filter((task) => task.id !== taskId));
+  }
+
+  async createCalendarEvent(input: CalendarEventInput): Promise<CalendarEventDto> {
+    const event = normalizeEvent(input, `event-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`);
+    this.snapshot.events = [...this.snapshot.events, event].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+    return structuredClone(event);
+  }
+
+  async updateCalendarEvent(eventId: string, input: CalendarEventInput): Promise<CalendarEventDto> {
+    if (!this.snapshot.events.some(({ id }) => id === eventId)) throw new Error("Evento não encontrado.");
+    const updated = normalizeEvent(input, eventId);
+    this.snapshot.events = this.snapshot.events.map((event) => event.id === eventId ? updated : event).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+    return structuredClone(updated);
+  }
+
+  async deleteCalendarEvent(eventId: string): Promise<void> {
+    this.snapshot.events = this.snapshot.events.filter(({ id }) => id !== eventId);
+  }
+}
+
+function recalculate(snapshot: DashboardDto, tasks: TaskDto[]): DashboardDto {
+  const existingColors = new Map(snapshot.categories.map(({ name, color }) => [name, color]));
+  const categoryCounts = new Map<string, number>();
+  tasks.forEach((task) => categoryCounts.set(task.category, (categoryCounts.get(task.category) ?? 0) + 1));
+  const categories = [...categoryCounts].sort(([left], [right]) => left.localeCompare(right, "pt-BR")).map(([name, count], index) => ({
+    name,
+    count,
+    color: existingColors.get(name) ?? ["#078ef4", "#00d3b7", "#8c64ff", "#f6bd49"][index % 4],
+  }));
+  const completedTasks = tasks.filter(({ status }) => status === "completed").length;
+  const totalTasks = tasks.length;
+  return {
+    ...snapshot,
+    tasks,
+    categories,
+    totalTasks,
+    completedTasks,
+    inProgressTasks: tasks.filter(({ status }) => status === "in_progress").length,
+    overdueTasks: tasks.filter(({ status }) => status === "overdue").length,
+    completionRate: totalTasks ? completedTasks / totalTasks * 100 : 0,
+    upcomingTasks: tasks.filter(({ status, dueAt }) => status !== "completed" && status !== "overdue" && dueAt && new Date(dueAt).getTime() >= Date.now()).sort((left, right) => left.dueAt.localeCompare(right.dueAt)),
+  };
+}
+
+function recordHistory(snapshot: DashboardDto, status: TaskStatus): DashboardDto {
+  return { ...snapshot, history: appendStatusHistory(snapshot.history, status), historicalDataAvailable: true };
+}
+
+function appendStatusHistory(history: DashboardDto["history"], status: TaskStatus): DashboardDto["history"] {
+  const now = new Date();
+  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const points = [...history];
+  const point = points.find((item) => item.date === date) ?? { date, completed: 0, inProgress: 0, overdue: 0 };
+  if (!points.some((item) => item.date === date)) points.push(point);
+  if (status === "completed") point.completed += 1;
+  else if (status === "in_progress") point.inProgress += 1;
+  else if (status === "overdue") point.overdue += 1;
+  return points.sort((left, right) => left.date.localeCompare(right.date)).slice(-30);
 }
 
 const statusForMetric: Record<"completedTasks" | "inProgressTasks" | "overdueTasks", TaskStatus> = {
@@ -106,4 +201,16 @@ function formatDueLabel(dueAt: string, status: TaskStatus): string {
   if (!dueAt) return "Sem prazo";
   const date = new Date(dueAt);
   return Number.isNaN(date.getTime()) ? "Sem prazo" : date.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+}
+
+function normalizeEvent(input: CalendarEventInput, id: string): CalendarEventDto {
+  const title = input.title.trim();
+  const category = input.category.trim();
+  const startsAt = input.startsAt.trim();
+  const endsAt = input.endsAt.trim();
+  const reminderMinutes = input.reminderMinutes ?? null;
+  if (!title || title.length > 120 || !category || category.length > 60) throw new Error("Informe um título e uma categoria válidos.");
+  if (!Number.isFinite(new Date(startsAt).getTime()) || !Number.isFinite(new Date(endsAt).getTime()) || new Date(endsAt) <= new Date(startsAt)) throw new Error("Informe um intervalo de horário válido.");
+  if (reminderMinutes !== null && (!Number.isInteger(reminderMinutes) || reminderMinutes < 0 || reminderMinutes > 10080)) throw new Error("O lembrete deve estar entre 0 e 10080 minutos.");
+  return { id, title, category, description: input.description?.trim() || null, startsAt, endsAt, reminderMinutes };
 }
