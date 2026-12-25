@@ -1,8 +1,8 @@
 # Session Pickup — teteloso
 
 ## Current Status
-- **Active Branch:** `feat/reference-accuracy-and-test-simulation`.
-- **Phase:** All reference screen routes now use persisted, versioned task/event/history data. Task 5 adds an isolated encrypted desktop simulation profile and repeatable 1536×1024 Playwright screenshot/workflow tests; platform keyring smoke tests and packaging checks remain.
+- **Active Branch:** `docs/security-hardening-tasks` (branched off `main` after Task 05 merge).
+- **Phase:** Completed read-only architecture and security review and authored scoped task prompts `06` through `08` covering Wave 1 (security hardening), Wave 2 (data safety & CI), and Wave 3 (architecture & concurrency refactor). Ready to sign/push the task-prompt PR and start Wave 1 implementation.
 
 ## Completed
 - Defined repository AI structure (`prompts/`, `data/`, `agents/`, `evals/`, `infra/`, `PLANNING/`, `PICKUP.md`, `DEPENDENCIES.md`).
@@ -22,9 +22,11 @@
 - Added `/agenda`, `/notificacoes`, `/relatorios`, and `/configuracoes`, and updated `/tarefas` to follow the reference panel structure. Priorities, tags, calendar events, notification categories, and task-history points use encrypted SQLite migrations v2–v3. Runtime assets are synchronized into Next's `src/public` directory.
 - Added an explicit debug-only `task5-*` encrypted test profile, deterministic 42-task/15-event/8-notification fixture set, fixed-clock multi-day encrypted database tests, and Playwright reference screenshots/workflows. Normal desktop startup remains unseeded.
 - Captured desktop startup with a seeded, isolated `task5-final` profile and verified its encrypted contents via the opt-in profile verifier.
+- Conducted a read-only security and architecture review and authored scoped task prompts `prompts/tasks/06-security-hardening-dev-isolation-and-webview.md`, `prompts/tasks/07-data-safety-migrations-backups-and-ci.md`, and `prompts/tasks/08-architecture-concurrency-contracts-and-cleanup.md`.
 
 ## Immediate Next Steps
-1. Smoke-test OS credential-store access and desktop startup on each supported platform; fail closed if its secure credential store is unavailable.
-2. Run platform keychain smoke tests and desktop E2E on supported target operating systems.
-3. Add persisted focus sessions and scheduled OS reminders before displaying those reference-specific behaviors as available.
-4. Verify desktop packaging and release readiness after platform smoke tests.
+1. Sign and push commits on `docs/security-hardening-tasks` and open a PR into `main`.
+2. Execute `Task 06` (Wave 1: dev/prod isolation, loopback dev server, CSP, capabilities/command allowlist/navigation guard, key zeroization, error sanitization, Unix file permissions, and `localStorage` validation).
+3. Execute `Task 07` (Wave 2: schema downgrade guard, migration `v4` constraints, encrypted backup/recovery, threat-model ADR, and GitHub Actions CI with dependency auditing).
+4. Execute `Task 08` (Wave 3: async DB execution, cached integrity checks, clean boundaries, split endpoints, UTC timestamps + dynamic overdue, event domain errors, and single-source SVG assets).
+5. Smoke-test OS credential-store access, release signing/notarization, and desktop packaging on target platforms.
