@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
-  Bell, CalendarDays, ChartNoAxesCombined, ChevronRight, Clock3, Command,
-  FileBarChart2, Home, ListTodo, Search, Settings, SlidersHorizontal, X,
+  Activity, Bell, CalendarDays, ChartColumn, ChevronRight, Clock3, Command,
+  Home, ListTodo, MoreVertical, Search, Settings, X,
 } from "lucide-react";
 import type { CalendarEventDto, NotificationDto, SystemHealthDto, TaskDto } from "@/domain/dashboard-dto";
 
@@ -13,23 +13,23 @@ const navigation = [
   { label: "Agenda", icon: CalendarDays, href: "/agenda" },
   { label: "Tarefas", icon: ListTodo, href: "/tarefas" },
   { label: "Notificações", icon: Bell, href: "/notificacoes" },
-  { label: "Relatórios", icon: FileBarChart2, href: "/relatorios" },
+  { label: "Relatórios", icon: ChartColumn, href: "/relatorios" },
   { label: "Configurações", icon: Settings, href: "/configuracoes" },
 ];
 
 export type ScreenName = "Dashboard" | "Tarefas" | "Agenda" | "Notificações" | "Relatórios" | "Configurações";
 
-const screenDetails: Record<ScreenName, { icon: typeof Home; subtitle: string }> = {
-  Dashboard: { icon: Home, subtitle: "VISÃO GERAL DO SISTEMA" },
-  Tarefas: { icon: ListTodo, subtitle: "GERENCIE SUAS TAREFAS" },
-  Agenda: { icon: CalendarDays, subtitle: "ORGANIZE SEUS PRAZOS" },
-  Notificações: { icon: Bell, subtitle: "ACOMPANHE SEUS ALERTAS" },
-  Relatórios: { icon: ChartNoAxesCombined, subtitle: "VISUALIZE SEU PROGRESSO" },
-  Configurações: { icon: Settings, subtitle: "PERSONALIZE O TETELOSO" },
+const screenDetails: Record<ScreenName, { icon: typeof Home; subtitle: string; slug: string }> = {
+  Dashboard: { icon: Home, subtitle: "VISÃO GERAL DO SISTEMA", slug: "dashboard" },
+  Tarefas: { icon: ListTodo, subtitle: "Gerencie suas tarefas e mantenha o foco no que importa", slug: "tasks" },
+  Agenda: { icon: CalendarDays, subtitle: "Organize seus compromissos e mantenha suas tarefas em dia", slug: "agenda" },
+  Notificações: { icon: Bell, subtitle: "Acompanhe seus alertas e lembretes", slug: "notifications" },
+  Relatórios: { icon: ChartColumn, subtitle: "Visualize seu progresso e estatísticas", slug: "reports" },
+  Configurações: { icon: Settings, subtitle: "Personalize o Teteloso do seu jeito", slug: "settings" },
 };
 
 const searchPlaceholders: Record<ScreenName, string> = {
-  Dashboard: "Buscar tarefas e categorias...",
+  Dashboard: "Buscar tarefas, relatórios...",
   Tarefas: "Buscar tarefas...",
   Agenda: "Buscar eventos...",
   Notificações: "Buscar notificações...",
@@ -83,10 +83,11 @@ export function AppShell({ activeView, systemHealth, notifications, searchableTa
     setSearchOpen(false);
     setSearchTerm("");
   };
-  const { icon: ViewIcon, subtitle } = screenDetails[activeView];
+  const { icon: ViewIcon, subtitle, slug } = screenDetails[activeView];
+  const isDashboard = activeView === "Dashboard";
 
   return (
-    <main className="app-shell">
+    <main className={`app-shell view-${slug}`}>
       <aside className="sidebar">
         <Link className="brand-lockup" href="/" aria-label="teteloso — início">
           <img src="/assets/brand/brand-lockup-teteloso.svg" alt="teteloso" />
@@ -99,7 +100,6 @@ export function AppShell({ activeView, systemHealth, notifications, searchableTa
               <Link className={`nav-link ${active ? "active" : ""}`} href={href} key={label} aria-current={active ? "page" : undefined}>
                 <Icon size={19} strokeWidth={1.8} />
                 <span>{label}</span>
-                {label === "Notificações" && unreadCount > 0 && <span className="nav-count">{unreadCount}</span>}
               </Link>
             );
           })}
@@ -111,7 +111,7 @@ export function AppShell({ activeView, systemHealth, notifications, searchableTa
           <span className="profile-avatar"><img src="/assets/brand/brand-mascot-genie.svg" alt="" /></span>
           <span className="profile-copy"><strong>admin.sys</strong><small>ADMINISTRADOR</small></span>
           <span className="online-dot" />
-          <SlidersHorizontal className="profile-menu" size={17} />
+          <MoreVertical className="profile-menu" size={16} />
         </button>
       </aside>
 
@@ -119,13 +119,16 @@ export function AppShell({ activeView, systemHealth, notifications, searchableTa
         <header className="topbar">
           <div className="view-heading">
             <span className="view-icon"><ViewIcon size={20} /></span>
-            <div><h1>{activeView.toUpperCase()}</h1><span>{subtitle}</span></div>
+            <div className={isDashboard ? "heading-inline" : "heading-stacked"}>
+              <h1>{isDashboard ? "DASHBOARD" : activeView}</h1>
+              <span>{subtitle}</span>
+            </div>
           </div>
           <button className="search-trigger" onClick={() => setSearchOpen(true)} type="button">
-            <Search size={17} /><span>{searchPlaceholders[activeView]}</span><kbd>CTRL <b>+</b> K</kbd>
+            <Search size={16} /><span>{searchPlaceholders[activeView]}</span><kbd>CTRL <b>+</b> K</kbd>
           </button>
-          <Link className="icon-button notification-button" aria-label="Notificações" href="/notificacoes"><Bell size={19} />{unreadCount > 0 && <i />}</Link>
-          <Link className="icon-button" aria-label="Configurações" href="/configuracoes"><SlidersHorizontal size={18} /></Link>
+          <Link className="icon-button notification-button" aria-label="Notificações" href="/notificacoes"><Bell size={18} />{unreadCount > 0 && <i />}</Link>
+          <Link className="icon-button" aria-label="Relatórios e atividade" href="/relatorios"><Activity size={18} /></Link>
           <div className="clock-block"><strong>{now.toLocaleTimeString("pt-BR", { hour12: false })}</strong><span>{now.toLocaleDateString("pt-BR")}</span></div>
         </header>
         {children}
@@ -157,7 +160,7 @@ function SearchDialog({ term, results, onTermChange, onClose }: { term: string; 
   return (
     <div className="search-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section className="search-dialog" role="dialog" aria-modal="true" aria-label="Busca global">
-        <div className="search-dialog-input"><Search size={19} /><input autoFocus placeholder="Buscar tarefas e categorias..." value={term} onChange={(event) => onTermChange(event.target.value)} /><kbd>ESC</kbd><button onClick={onClose} aria-label="Fechar busca" type="button"><X size={18} /></button></div>
+        <div className="search-dialog-input"><Search size={19} /><input autoFocus placeholder="Buscar tarefas, relatórios..." value={term} onChange={(event) => onTermChange(event.target.value)} /><kbd>ESC</kbd><button onClick={onClose} aria-label="Fechar busca" type="button"><X size={18} /></button></div>
         <div className="search-results"><span className="search-caption">RESULTADOS</span>{results.length ? results.slice(0, 8).map((result) => {
           const Icon = result.kind === "event" ? CalendarDays : result.kind === "notification" ? Bell : ListTodo;
           return <Link href={result.href} key={`${result.kind}-${result.id}`} onClick={onClose}><Icon size={17} /><span>{result.title}<small>{result.subtitle}</small></span><ChevronRight size={15} /></Link>;

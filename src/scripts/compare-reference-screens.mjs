@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
@@ -6,8 +6,10 @@ import sharp from "sharp";
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(scriptDirectory, "../..");
 const captures = path.join(root, "src/test-results/screens");
-const evidence = path.join(root, "evals/traces/task-5");
+const evidence = path.join(root, process.env.REFERENCE_EVIDENCE_DIR ?? "evals/traces/task-9");
+const savedCaptures = path.join(evidence, "captures");
 const crops = path.join(evidence, "reference-crops");
+await mkdir(savedCaptures, { recursive: true });
 await mkdir(crops, { recursive: true });
 
 const composite = path.join(root, "data/raw/ui/teteloso_screens.png");
@@ -25,6 +27,22 @@ const montageRegions = [
 for (const region of montageRegions) {
   await sharp(composite).extract(region.extract).png().toFile(path.join(crops, `${region.name}.png`));
 }
+
+for (const file of [
+  "dashboard.png",
+  "tasks.png",
+  "agenda.png",
+  "notifications.png",
+  "notifications-montage-viewport.png",
+  "reports.png",
+  "reports-montage-viewport.png",
+  "settings.png",
+  "settings-montage-viewport.png",
+]) {
+  await copyFile(path.join(captures, file), path.join(savedCaptures, file));
+}
+await sharp(path.join(captures, "reports-montage-viewport.png")).resize(768, 478, { fit: "fill" }).png().toFile(path.join(savedCaptures, "reports-at-montage-scale.png"));
+await sharp(path.join(captures, "settings-montage-viewport.png")).resize(768, 478, { fit: "fill" }).png().toFile(path.join(savedCaptures, "settings-at-montage-scale.png"));
 
 const pairs = [
   ...referenceScreens.map((screen) => ({
