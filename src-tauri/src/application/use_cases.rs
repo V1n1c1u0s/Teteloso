@@ -385,7 +385,7 @@ impl<R: TaskCreationRepository> CreateTask<R> {
             category: "Tarefas".into(),
             severity: Severity::Info,
             is_read: false,
-            created_at: now.format("%Y-%m-%d %H:%M:%S").to_string(),
+            created_at: now.format("%Y-%m-%dT%H:%M:%S").to_string(),
         };
         self.repository
             .create_task_with_notification(&task, &notification)?;

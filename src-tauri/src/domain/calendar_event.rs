@@ -41,11 +41,10 @@ impl CalendarEvent {
         {
             return Err(DomainError::InvalidTaskDescription);
         }
-        if parse_datetime(&starts_at).is_none()
-            || parse_datetime(&ends_at).is_none()
-            || parse_datetime(&ends_at) <= parse_datetime(&starts_at)
-            || reminder_minutes.is_some_and(|value| value > 10_080)
-        {
+        let parsed_start =
+            parse_datetime(starts_at.trim()).ok_or(DomainError::InvalidEventSchedule)?;
+        let parsed_end = parse_datetime(ends_at.trim()).ok_or(DomainError::InvalidEventSchedule)?;
+        if parsed_end <= parsed_start || reminder_minutes.is_some_and(|value| value > 10_080) {
             return Err(DomainError::InvalidEventSchedule);
         }
         Ok(Self {
@@ -53,8 +52,8 @@ impl CalendarEvent {
             title,
             category,
             description,
-            starts_at,
-            ends_at,
+            starts_at: parsed_start.format("%Y-%m-%dT%H:%M:%S").to_string(),
+            ends_at: parsed_end.format("%Y-%m-%dT%H:%M:%S").to_string(),
             reminder_minutes,
         })
     }
@@ -90,6 +89,8 @@ mod tests {
         .unwrap();
         assert_eq!(event.title, "Reunião semanal");
         assert_eq!(event.category, "Trabalho");
+        assert_eq!(event.starts_at, "2025-05-24T14:00:00");
+        assert_eq!(event.ends_at, "2025-05-24T15:00:00");
         assert!(matches!(
             CalendarEvent::create(
                 "event-2".into(),

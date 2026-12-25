@@ -6,9 +6,11 @@ import {
   ArrowRight, CalendarDays, ChartColumn, Check, Clock3, Eye, Pencil, Play, Plus, Tag, Trash2, X,
 } from "lucide-react";
 import type { CreateTaskInput, DashboardDto, TaskDto, TaskPriority, TaskStatus } from "@/domain/dashboard-dto";
+import { formatCompactTaskDue, parseAppDateTime, toDateTimeLocalValue } from "@/domain/date-time";
 import { GetDashboard } from "@/application/use-cases/get-dashboard";
 import { createDashboardGateway } from "@/infrastructure/dashboard-gateway-factory";
 import { AppShell } from "@/presentation/components/app-shell";
+import { ConfirmDialog } from "@/presentation/components/confirm-dialog";
 
 type StatusFilter = "all" | TaskStatus;
 
@@ -20,9 +22,8 @@ const statusLabels: Record<TaskStatus, string> = {
 };
 
 function formatCompactDue(task: TaskDto): string {
-  if (/^\d{2}\/\d{2}\/\d{4}$/.test(task.dueLabel)) return task.dueLabel.slice(0, 5);
-  if (task.dueLabel.startsWith("Hoje")) return "Hoje";
-  return task.dueLabel;
+  if (task.status === "completed") return task.dueLabel;
+  return formatCompactTaskDue(task.dueAt, task.dueLabel);
 }
 
 export function TasksPage() {
@@ -38,6 +39,8 @@ export function TasksPage() {
   const [activeTag, setActiveTag] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogTask, setDialogTask] = useState<TaskDto | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<TaskDto | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [savingProgressId, setSavingProgressId] = useState<string | null>(null);
 
   const refreshDashboard = useCallback(async () => {
@@ -98,13 +101,16 @@ export function TasksPage() {
     });
   }, [activeTag, filter, priorityFilter, tasks]);
 
-  const sortedVisibleTasks = useMemo(() => [...visibleTasks].sort((left, right) => sortOrder === "title"
-    ? left.title.localeCompare(right.title, "pt-BR")
-    : (left.dueAt ? new Date(left.dueAt).getTime() : Number.POSITIVE_INFINITY) - (right.dueAt ? new Date(right.dueAt).getTime() : Number.POSITIVE_INFINITY)), [sortOrder, visibleTasks]);
+  const sortedVisibleTasks = useMemo(() => [...visibleTasks].sort((left, right) => {
+    if (sortOrder === "title") return left.title.localeCompare(right.title, "pt-BR");
+    const leftTime = parseAppDateTime(left.dueAt)?.getTime() ?? Number.POSITIVE_INFINITY;
+    const rightTime = parseAppDateTime(right.dueAt)?.getTime() ?? Number.POSITIVE_INFINITY;
+    return leftTime - rightTime;
+  }), [sortOrder, visibleTasks]);
 
   const upcomingTasks = useMemo(() => tasks
-    .filter((task) => task.dueAt && task.status !== "completed")
-    .sort((a, b) => new Date(a.dueAt!).getTime() - new Date(b.dueAt!).getTime())
+    .filter((task) => parseAppDateTime(task.dueAt) !== null && task.status !== "completed")
+    .sort((a, b) => (parseAppDateTime(a.dueAt)?.getTime() ?? Number.POSITIVE_INFINITY) - (parseAppDateTime(b.dueAt)?.getTime() ?? Number.POSITIVE_INFINITY))
     .slice(0, 3), [tasks]);
 
   const handleSaveTask = async (input: CreateTaskInput) => {
@@ -127,14 +133,20 @@ export function TasksPage() {
     }
   };
 
-  const handleDeleteTask = async (task: TaskDto) => {
-    if (!window.confirm(`Excluir a tarefa “${task.title}”?`)) return;
+  const handleConfirmDeleteTask = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setMutationError(null);
+    setSuccessMessage(null);
     try {
-      await gateway.deleteTask(task.id);
+      await gateway.deleteTask(deleteTarget.id);
+      setDeleteTarget(null);
       setSuccessMessage("Tarefa excluída.");
       await refreshDashboard();
     } catch {
-      setMutationError(`Não foi possível excluir “${task.title}”. Tente novamente.`);
+      setMutationError(`Não foi possível excluir “${deleteTarget.title}”. Tente novamente.`);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -244,7 +256,7 @@ export function TasksPage() {
                       saving={savingProgressId === task.id}
                       onProgressChange={(progress) => void handleProgressChange(task, progress)}
                       onEdit={() => { setDialogTask(task); setDialogOpen(true); }}
-                      onDelete={() => void handleDeleteTask(task)}
+                      onDelete={() => setDeleteTarget(task)}
                     />
                   ))}
                 </div>
@@ -319,6 +331,16 @@ export function TasksPage() {
       </div>
 
       {dialogOpen && dialogTask && <CreateTaskDialog categories={categories} task={dialogTask} onClose={() => { setDialogOpen(false); setDialogTask(null); }} onSubmit={handleSaveTask} />}
+      {deleteTarget && (
+        <ConfirmDialog
+          title="Excluir tarefa?"
+          description={`A tarefa “${deleteTarget.title}” e o histórico associado a ela serão removidos permanentemente.`}
+          confirmLabel="Excluir tarefa"
+          busy={deleting}
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={() => void handleConfirmDeleteTask()}
+        />
+      )}
     </AppShell>
   );
 }
@@ -452,7 +474,7 @@ function CreateTaskDialog({ categories, task, onClose, onSubmit }: { categories:
   const [title, setTitle] = useState(task?.title ?? "");
   const [category, setCategory] = useState(task?.category ?? "");
   const [description, setDescription] = useState(task?.description ?? "");
-  const [dueAt, setDueAt] = useState(task?.dueAt?.slice(0, 16) ?? "");
+  const [dueAt, setDueAt] = useState(toDateTimeLocalValue(task?.dueAt));
   const [priority, setPriority] = useState<TaskPriority>(task?.priority ?? "medium");
   const [tagInput, setTagInput] = useState(task?.tags.join(", ") ?? "");
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -476,7 +498,7 @@ function CreateTaskDialog({ categories, task, onClose, onSubmit }: { categories:
     if (cleanCategory.length > 60) return setValidationError("A categoria deve ter no máximo 60 caracteres.");
     if (cleanDescription.length > 1000) return setValidationError("A descrição deve ter no máximo 1000 caracteres.");
     if (tags.length > 10 || tags.some((tag) => tag.length > 40)) return setValidationError("Use até 10 tags, com no máximo 40 caracteres cada.");
-    if (dueAt && Number.isNaN(new Date(dueAt).getTime())) return setValidationError("Informe uma data e hora válidas.");
+    if (dueAt && !parseAppDateTime(dueAt)) return setValidationError("Informe uma data e hora válidas.");
 
     setValidationError(null);
     setSaving(true);

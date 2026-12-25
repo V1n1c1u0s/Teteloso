@@ -21,6 +21,7 @@ use crate::{
 
 #[tauri::command]
 pub fn get_dashboard(state: State<'_, AppState>) -> Result<DashboardDto, String> {
+    let now = state.now();
     let connection = state.connection.clone();
     GetDashboard::new(
         SqliteTaskRepository::new(connection.clone()),
@@ -28,8 +29,8 @@ pub fn get_dashboard(state: State<'_, AppState>) -> Result<DashboardDto, String>
         SqliteSystemHealthProvider::new(connection),
         SqliteCalendarEventRepository::new(state.connection.clone()),
     )
-    .execute_at(state.now())
-    .map(DashboardDto::from)
+    .execute_at(now)
+    .map(|snapshot| DashboardDto::from_snapshot_at(snapshot, now))
     .map_err(|error| error.to_string())
 }
 

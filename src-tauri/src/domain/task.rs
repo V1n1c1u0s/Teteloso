@@ -68,15 +68,16 @@ impl Task {
             return Err(DomainError::InvalidTaskDescription);
         }
 
-        let due_at = due_at
+        let due_at = match due_at
             .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty());
-        if due_at
-            .as_deref()
-            .is_some_and(|value| parse_datetime(value).is_none())
+            .filter(|value| !value.is_empty())
         {
-            return Err(DomainError::InvalidDueDate);
-        }
+            Some(value) => {
+                let parsed = parse_datetime(&value).ok_or(DomainError::InvalidDueDate)?;
+                Some(parsed.format("%Y-%m-%dT%H:%M:%S").to_string())
+            }
+            None => None,
+        };
 
         let progress = ProgressPercentage::new(0)?;
         let status = derive_status(progress, due_at.as_deref(), now);
@@ -203,6 +204,7 @@ mod tests {
         assert_eq!(task.title, "Prepare report");
         assert_eq!(task.description.as_deref(), Some("Details"));
         assert_eq!(task.category, "Reports");
+        assert_eq!(task.due_at.as_deref(), Some("2026-12-14T13:00:00"));
         assert_eq!(task.status, TaskStatus::NotStarted);
 
         let overdue = Task::create(

@@ -1,4 +1,5 @@
 import type { CalendarEventDto, CalendarEventInput, CreateTaskInput, DashboardDto, TaskDto, TaskStatus, UpdateTaskInput } from "@/domain/dashboard-dto";
+import { formatCompactTaskDue, formatLocalIsoDateTime, parseAppDateTime } from "@/domain/date-time";
 import type { DashboardGateway } from "@/application/ports/dashboard-gateway";
 import { dashboardSeed } from "@/infrastructure/dashboard-seed";
 
@@ -35,8 +36,10 @@ export class InMemoryDashboardGateway implements DashboardGateway {
     if (description && description.length > 1000) throw new Error("A descrição deve ter até 1000 caracteres.");
     const tags = [...new Set((input.tags ?? []).map((tag) => tag.trim()).filter(Boolean))];
     if (tags.length > 10 || tags.some((tag) => tag.length > 40) || tags.length !== (input.tags ?? []).length) throw new Error("Informe até 10 tags únicas, com até 40 caracteres cada.");
-    const dueAt = input.dueAt?.trim() || "";
-    if (dueAt && Number.isNaN(new Date(dueAt).getTime())) throw new Error("A data informada é inválida.");
+    const rawDueAt = input.dueAt?.trim() || "";
+    const parsedDueAt = rawDueAt ? parseAppDateTime(rawDueAt) : null;
+    if (rawDueAt && !parsedDueAt) throw new Error("A data informada é inválida.");
+    const dueAt = parsedDueAt ? formatLocalIsoDateTime(parsedDueAt) : "";
     const status = getTaskStatus(0, dueAt);
     const task: TaskDto = {
       id: globalThis.crypto?.randomUUID?.() ?? `task-${Date.now()}-${Math.random()}`,
@@ -110,12 +113,15 @@ export class InMemoryDashboardGateway implements DashboardGateway {
     const title = input.title.trim();
     const category = input.category.trim();
     const description = input.description?.trim() || null;
-    const dueAt = input.dueAt?.trim() || "";
+    const rawDueAt = input.dueAt?.trim() || "";
+    const parsedDueAt = rawDueAt ? parseAppDateTime(rawDueAt) : null;
     const tags = [...new Set((input.tags ?? []).map((tag) => tag.trim()).filter(Boolean))];
     if (!title || title.length > 120 || !category || category.length > 60 || (description?.length ?? 0) > 1000) throw new Error("Verifique o título, a categoria e a descrição.");
     if (tags.length > 10 || tags.some((tag) => tag.length > 40) || tags.length !== (input.tags ?? []).length) throw new Error("Informe até 10 tags únicas, com até 40 caracteres cada.");
-    if (dueAt && Number.isNaN(new Date(dueAt).getTime())) throw new Error("A data informada é inválida.");
-    const updated = { ...existing, title, category, description, dueAt, priority: input.priority ?? "medium", tags, status: getTaskStatus(existing.progress, dueAt), dueLabel: formatDueLabel(dueAt, getTaskStatus(existing.progress, dueAt)) };
+    if (rawDueAt && !parsedDueAt) throw new Error("A data informada é inválida.");
+    const dueAt = parsedDueAt ? formatLocalIsoDateTime(parsedDueAt) : "";
+    const status = getTaskStatus(existing.progress, dueAt);
+    const updated = { ...existing, title, category, description, dueAt, priority: input.priority ?? "medium", tags, status, dueLabel: formatDueLabel(dueAt, status) };
     this.snapshot = recordHistory(recalculate(this.snapshot, this.snapshot.tasks.map((task) => task.id === taskId ? updated : task)), updated.status);
     return structuredClone(updated);
   }
@@ -163,7 +169,12 @@ function recalculate(snapshot: DashboardDto, tasks: TaskDto[]): DashboardDto {
     inProgressTasks: tasks.filter(({ status }) => status === "in_progress").length,
     overdueTasks: tasks.filter(({ status }) => status === "overdue").length,
     completionRate: totalTasks ? completedTasks / totalTasks * 100 : 0,
-    upcomingTasks: tasks.filter(({ status, dueAt }) => status !== "completed" && status !== "overdue" && dueAt && new Date(dueAt).getTime() >= Date.now()).sort((left, right) => left.dueAt.localeCompare(right.dueAt)),
+    upcomingTasks: tasks
+      .filter(({ status, dueAt }) => {
+        const parsed = parseAppDateTime(dueAt);
+        return status !== "completed" && status !== "overdue" && parsed !== null && parsed.getTime() >= Date.now();
+      })
+      .sort((left, right) => left.dueAt.localeCompare(right.dueAt)),
   };
 }
 
@@ -191,7 +202,8 @@ const statusForMetric: Record<"completedTasks" | "inProgressTasks" | "overdueTas
 
 function getTaskStatus(progress: number, dueAt: string): TaskStatus {
   if (progress === 100) return "completed";
-  if (dueAt && new Date(dueAt).getTime() < Date.now()) return "overdue";
+  const parsed = parseAppDateTime(dueAt);
+  if (parsed && parsed.getTime() < Date.now()) return "overdue";
   return progress === 0 ? "not_started" : "in_progress";
 }
 
@@ -199,18 +211,25 @@ function formatDueLabel(dueAt: string, status: TaskStatus): string {
   if (status === "completed") return "Concluída";
   if (status === "overdue") return "Atrasada";
   if (!dueAt) return "Sem prazo";
-  const date = new Date(dueAt);
-  return Number.isNaN(date.getTime()) ? "Sem prazo" : date.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+  return formatCompactTaskDue(dueAt, "Sem prazo");
 }
 
 function normalizeEvent(input: CalendarEventInput, id: string): CalendarEventDto {
   const title = input.title.trim();
   const category = input.category.trim();
-  const startsAt = input.startsAt.trim();
-  const endsAt = input.endsAt.trim();
+  const parsedStart = parseAppDateTime(input.startsAt);
+  const parsedEnd = parseAppDateTime(input.endsAt);
   const reminderMinutes = input.reminderMinutes ?? null;
   if (!title || title.length > 120 || !category || category.length > 60) throw new Error("Informe um título e uma categoria válidos.");
-  if (!Number.isFinite(new Date(startsAt).getTime()) || !Number.isFinite(new Date(endsAt).getTime()) || new Date(endsAt) <= new Date(startsAt)) throw new Error("Informe um intervalo de horário válido.");
+  if (!parsedStart || !parsedEnd || parsedEnd.getTime() <= parsedStart.getTime()) throw new Error("Informe um intervalo de horário válido.");
   if (reminderMinutes !== null && (!Number.isInteger(reminderMinutes) || reminderMinutes < 0 || reminderMinutes > 10080)) throw new Error("O lembrete deve estar entre 0 e 10080 minutos.");
-  return { id, title, category, description: input.description?.trim() || null, startsAt, endsAt, reminderMinutes };
+  return {
+    id,
+    title,
+    category,
+    description: input.description?.trim() || null,
+    startsAt: formatLocalIsoDateTime(parsedStart),
+    endsAt: formatLocalIsoDateTime(parsedEnd),
+    reminderMinutes,
+  };
 }

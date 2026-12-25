@@ -9,9 +9,16 @@ import {
   Tag, Trash2, TrendingUp, Video, X,
 } from "lucide-react";
 import type { CalendarEventDto, CalendarEventInput, DashboardDto, NotificationDto } from "@/domain/dashboard-dto";
+import {
+  addHoursToLocalInput, computeAgendaHourBounds, defaultEventSlot,
+  formatDayMonth as formatDayMonthDate, formatFullDateTimePtBr,
+  formatNotificationDateTime, formatTimeHm, parseAppDateTime,
+  sameCalendarDay, toDateTimeLocalValue,
+} from "@/domain/date-time";
 import { GetDashboard } from "@/application/use-cases/get-dashboard";
 import { createDashboardGateway } from "@/infrastructure/dashboard-gateway-factory";
 import { AppShell, type ScreenName } from "@/presentation/components/app-shell";
+import { ConfirmDialog } from "@/presentation/components/confirm-dialog";
 
 const eventColors: Record<string, string> = { Trabalho: "#0b9cf5", Estudo: "#00d7b7", Saúde: "#9e54ff" };
 const eventColor = (category: string) => eventColors[category] ?? "#00c8df";
@@ -34,21 +41,11 @@ function formatShortWeekday(date: Date): string {
 }
 
 function formatDateDayMonth(date: Date): string {
-  return `${String(date.getDate()).padStart(2, "0")}/${String(date.getMonth() + 1).padStart(2, "0")}`;
+  return formatDayMonthDate(date);
 }
 
 function formatRelativeTime(isoValue: string | null | undefined, compact = false): string {
-  if (!isoValue) return "";
-  const normalized = isoValue.includes("T") ? isoValue : `${isoValue.replace(" ", "T")}Z`;
-  const parsed = new Date(normalized);
-  if (Number.isNaN(parsed.getTime())) return isoValue;
-  const now = new Date();
-  const time = parsed.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-  if (sameDay(parsed, now)) return compact ? time : `Hoje, ${time}`;
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  if (sameDay(parsed, yesterday)) return compact ? formatDateDayMonth(parsed) : `Ontem, ${time}`;
-  return compact ? formatDateDayMonth(parsed) : `${formatDateDayMonth(parsed)}, ${time}`;
+  return formatNotificationDateTime(isoValue, new Date(), compact);
 }
 
 function EventCategoryIcon({ category, size = 16 }: { category: string; size?: number }) {
@@ -130,21 +127,26 @@ function AgendaScreen({ events, onCreate, onUpdate, onDelete }: { events: Calend
   const [view, setView] = useState<"Semana" | "Dia" | "Mês">("Semana");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dialogEvent, setDialogEvent] = useState<CalendarEventDto | null | undefined>(undefined);
+  const [deleteTarget, setDeleteTarget] = useState<CalendarEventDto | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const start = new Date(date);
   start.setDate(date.getDate() - ((date.getDay() + 6) % 7));
   const weekDays = Array.from({ length: 7 }, (_, index) => { const day = new Date(start); day.setDate(start.getDate() + index); return day; });
   const days = view === "Dia" ? [new Date(date)] : weekDays;
-  const scheduled = events.filter((event) => event.startsAt && !Number.isNaN(new Date(event.startsAt).getTime()));
-  const weekEvents = scheduled.filter((event) => weekDays.some((day) => sameDay(day, new Date(event.startsAt))));
+  const scheduled = events.filter((event) => parseAppDateTime(event.startsAt) !== null);
+  const weekEvents = scheduled.filter((event) => {
+    const starts = parseAppDateTime(event.startsAt);
+    return starts !== null && weekDays.some((day) => sameDay(day, starts));
+  });
   const monthStart = new Date(date.getFullYear(), date.getMonth(), 1);
   const monthDays = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
   const monthOffset = monthStart.getDay();
   const monthCells = Array.from({ length: Math.ceil((monthOffset + monthDays) / 7) * 7 }, (_, index) => index - monthOffset + 1);
   const displayedEvents = view === "Semana" ? weekEvents : view === "Dia"
-    ? scheduled.filter((event) => sameDay(new Date(event.startsAt), date))
-    : scheduled.filter((event) => { const starts = new Date(event.startsAt); return starts.getFullYear() === date.getFullYear() && starts.getMonth() === date.getMonth(); });
-  const selectedEvent = scheduled.find((event) => event.id === selectedId) ?? displayedEvents.find((event) => sameDay(new Date(event.startsAt), date)) ?? displayedEvents[0] ?? null;
+    ? scheduled.filter((event) => { const starts = parseAppDateTime(event.startsAt); return starts !== null && sameDay(starts, date); })
+    : scheduled.filter((event) => { const starts = parseAppDateTime(event.startsAt); return starts !== null && starts.getFullYear() === date.getFullYear() && starts.getMonth() === date.getMonth(); });
+  const selectedEvent = scheduled.find((event) => event.id === selectedId) ?? displayedEvents.find((event) => { const starts = parseAppDateTime(event.startsAt); return starts !== null && sameDay(starts, date); }) ?? displayedEvents[0] ?? null;
   const changePeriod = (direction: number) => {
     const next = new Date(date);
     next.setDate(next.getDate() + direction * (view === "Semana" ? 7 : view === "Dia" ? 1 : monthDays));
@@ -152,17 +154,29 @@ function AgendaScreen({ events, onCreate, onUpdate, onDelete }: { events: Calend
   };
   const monthTitle = formatMonthYear(date);
   const weekRangeLabel = `${weekDays[0].getDate()} – ${weekDays[6].getDate()} de ${capitalize(date.toLocaleDateString("pt-BR", { month: "long" }))}, ${date.getFullYear()}`;
-  const hours = [8, 10, 12, 14, 16, 18, 20];
+  const { startHour, endHour, hours } = computeAgendaHourBounds(displayedEvents);
+  const totalGridMinutes = (endHour - startHour) * 60;
+  const gridSegments = Math.max(1, hours.length - 1);
   useEffect(() => {
     const timer = window.setInterval(() => setClockNow(new Date()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
   const currentMinute = clockNow.getHours() * 60 + clockNow.getMinutes();
-  const currentTimePosition = ((currentMinute - 8 * 60) / (12 * 60)) * 100;
-  const showCurrentTime = view !== "Mês" && sameDay(date, clockNow) && currentTimePosition >= 0 && currentTimePosition <= 100;
-  const removeEvent = async (eventId: string) => {
-    if (!window.confirm("Excluir este evento da agenda?")) return;
-    try { await onDelete(eventId); setSelectedId(null); setActionError(null); } catch { setActionError("Não foi possível excluir o evento. Tente novamente."); }
+  const currentTimePosition = ((currentMinute - startHour * 60) / totalGridMinutes) * 100;
+  const showCurrentTime = view !== "Mês" && days.some((day) => sameDay(day, clockNow)) && currentTimePosition >= 0 && currentTimePosition <= 100;
+  const confirmRemoveEvent = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await onDelete(deleteTarget.id);
+      setDeleteTarget(null);
+      setSelectedId(null);
+      setActionError(null);
+    } catch {
+      setActionError("Não foi possível excluir o evento. Tente novamente.");
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return <div className="screen-content agenda-reference-screen">
@@ -188,60 +202,71 @@ function AgendaScreen({ events, onCreate, onUpdate, onDelete }: { events: Calend
         {view === "Mês" ? <div className="agenda-month-view"><div className="agenda-month-weekdays">{["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"].map((day) => <span key={day}>{day}</span>)}</div><div className="agenda-month-grid">{monthCells.map((day, index) => {
           const valid = day > 0 && day <= monthDays;
           const cellDate = new Date(date.getFullYear(), date.getMonth(), day);
-          const dayEvents = valid ? scheduled.filter((event) => sameDay(new Date(event.startsAt), cellDate)) : [];
+          const dayEvents = valid ? scheduled.filter((event) => { const starts = parseAppDateTime(event.startsAt); return starts !== null && sameDay(starts, cellDate); }) : [];
           return <button className={`${valid ? "" : "muted"} ${valid && sameDay(cellDate, date) ? "selected" : ""}`} disabled={!valid} key={index} onClick={() => { setDate(cellDate); setView("Dia"); }} type="button"><strong>{valid ? day : day < 1 ? new Date(date.getFullYear(), date.getMonth(), 0).getDate() + day : day - monthDays}</strong>{dayEvents.slice(0, 2).map((event) => <span key={event.id}>{event.title}</span>)}</button>;
         })}</div></div> : <><div className="week-grid-header" style={{ gridTemplateColumns: `64px repeat(${days.length}, minmax(0, 1fr))` }}><span />{days.map((day) => <button className={sameDay(day, date) ? "selected" : ""} key={day.toISOString()} onClick={() => { setDate(day); setView("Dia"); }} type="button"><span>{formatShortWeekday(day)}</span><strong>{formatDateDayMonth(day)}</strong></button>)}</div>
-        <div className="week-grid-body"><div className="week-time-axis">{hours.map((hour) => {
+        <div className="week-grid-body" style={{ "--grid-segments": gridSegments } as React.CSSProperties}><div className="week-time-axis">{hours.map((hour, index) => {
           const collides = showCurrentTime && Math.abs(currentMinute - hour * 60) < 42;
-          return <span className={collides ? "axis-masked" : ""} key={hour}>{String(hour).padStart(2, "0")}:00</span>;
+          const topPct = (index / gridSegments) * 100;
+          return <span className={collides ? "axis-masked" : ""} key={hour} style={{ top: `${topPct}%` }}>{String(hour).padStart(2, "0")}:00</span>;
         })}</div><div className="week-day-columns" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}>{days.map((day) => {
-          const dayEvents = displayedEvents.filter((event) => sameDay(new Date(event.startsAt), day));
+          const dayEvents = displayedEvents.filter((event) => { const starts = parseAppDateTime(event.startsAt); return starts !== null && sameDay(starts, day); });
           const positions = eventColumnPositions(dayEvents);
           return <div className={`week-day-column ${sameDay(day, date) ? "current" : ""}`} key={day.toISOString()}>{dayEvents.map((event) => {
-            const due = new Date(event.startsAt);
-            const end = new Date(event.endsAt);
+            const due = parseAppDateTime(event.startsAt);
+            const end = parseAppDateTime(event.endsAt);
+            if (!due || !end) return null;
             const minute = due.getHours() * 60 + due.getMinutes();
-            const durationMinutes = Math.max(45, (end.getTime() - due.getTime()) / 60_000);
-            const top = Math.max(0, Math.min(92, ((minute - 8 * 60) / (12 * 60)) * 100));
-            const height = Math.max(10, Math.min(40, (durationMinutes / (12 * 60)) * 100));
+            const durationMinutes = Math.max(30, (end.getTime() - due.getTime()) / 60_000);
+            const rawTop = ((minute - startHour * 60) / totalGridMinutes) * 100;
+            const rawHeight = (durationMinutes / totalGridMinutes) * 100;
+            const top = Math.max(0, Math.min(94, rawTop));
+            const height = Math.max(8, Math.min(100 - top, rawHeight));
             const position = positions.get(event.id) ?? { column: 0, count: 1 };
             const width = 100 / position.count;
-            return <button className={`week-event ${selectedEvent?.id === event.id ? "selected" : ""}`} key={event.id} onClick={() => setSelectedId(event.id)} style={{ top: `${top}%`, minHeight: `${height}%`, left: `calc(${position.column * width}% + 4px)`, width: `calc(${width}% - 8px)`, right: "auto", "--event-color": eventColor(event.category) } as React.CSSProperties} type="button">
+            const timeLabel = `${formatTimeHm(due)}–${formatTimeHm(end)}`;
+            return <button className={`week-event ${selectedEvent?.id === event.id ? "selected" : ""}`} key={event.id} title={`${event.title} (${timeLabel})`} onClick={() => setSelectedId(event.id)} style={{ top: `${top}%`, height: `${height}%`, left: `calc(${position.column * width}% + 4px)`, width: `calc(${width}% - 8px)`, right: "auto", "--event-color": eventColor(event.category) } as React.CSSProperties} type="button">
               <span className="week-event-icon"><EventCategoryIcon category={event.category} size={14} /></span>
-              <strong>{event.title}</strong>
+              <span className="week-event-copy"><strong>{event.title}</strong><small>{formatTimeHm(due)}</small></span>
             </button>;
           })}</div>;
-        })}</div>{showCurrentTime && <div className="agenda-current-time" style={{ top: `${currentTimePosition}%` }}><span>{clockNow.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span><i /></div>}</div></>}
+        })}</div>{showCurrentTime && <div className="agenda-current-time" style={{ top: `${currentTimePosition}%` }}><span>{formatTimeHm(clockNow)}</span><i /></div>}</div></>}
         {!displayedEvents.length && <div className="agenda-grid-empty">Nenhum evento neste período.</div>}
       </section>
       <aside className="event-detail panel">
         <div className="panel-heading"><h2>Detalhes do Evento</h2><button aria-label="Limpar seleção" onClick={() => setSelectedId(null)} type="button"><X size={16} /></button></div>
-        {selectedEvent ? <>
+        {selectedEvent ? (() => {
+          const selectedStart = parseAppDateTime(selectedEvent.startsAt);
+          const selectedEnd = parseAppDateTime(selectedEvent.endsAt);
+          return <>
           <div className="event-detail-title">
             <span className="event-category-icon" style={{ color: eventColor(selectedEvent.category) }}><EventCategoryIcon category={selectedEvent.category} size={22} /></span>
             <h3>{selectedEvent.title}</h3>
           </div>
-          <p className="event-detail-date"><CalendarDays size={15} />{capitalize(new Date(selectedEvent.startsAt).toLocaleDateString("pt-BR", { weekday: "long" }))}, {new Date(selectedEvent.startsAt).toLocaleDateString("pt-BR")}</p>
-          <p className="event-detail-date"><Clock3 size={15} />{new Date(selectedEvent.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} – {new Date(selectedEvent.endsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</p>
+          <p className="event-detail-date"><CalendarDays size={15} />{selectedStart ? `${capitalize(selectedStart.toLocaleDateString("pt-BR", { weekday: "long" }))}, ${selectedStart.toLocaleDateString("pt-BR")}` : selectedEvent.startsAt}</p>
+          <p className="event-detail-date"><Clock3 size={15} />{selectedStart && selectedEnd ? `${formatTimeHm(selectedStart)} – ${formatTimeHm(selectedEnd)}` : `${selectedEvent.startsAt} – ${selectedEvent.endsAt}`}</p>
           <span className="event-category-tag" style={{ color: eventColor(selectedEvent.category), borderColor: eventColor(selectedEvent.category) }}>{selectedEvent.category}</span>
           <p className="event-description">{selectedEvent.description || "Sem descrição para este evento."}</p>
           <div className="event-reminder-line"><Bell size={15} /> Lembrete <strong>{selectedEvent.reminderMinutes === null ? "Desativado" : `${selectedEvent.reminderMinutes} min antes`}</strong></div>
           <div className="event-detail-actions">
             <button className="secondary-action" onClick={() => setDialogEvent(selectedEvent)} type="button"><Pencil size={14} /> Editar Evento</button>
-            <button className="danger-action" onClick={() => void removeEvent(selectedEvent.id)} type="button"><Trash2 size={14} /> Excluir</button>
+            <button className="danger-action" onClick={() => setDeleteTarget(selectedEvent)} type="button"><Trash2 size={14} /> Excluir</button>
           </div>
-        </> : <div className="screen-empty"><CalendarDays size={22} /><strong>Selecione um evento</strong><span>Os eventos da agenda aparecem aqui.</span></div>}
+        </>;
+        })() : <div className="screen-empty"><CalendarDays size={22} /><strong>Selecione um evento</strong><span>Os eventos da agenda aparecem aqui.</span></div>}
       </aside>
     </div>
     <div className="agenda-reference-bottom">
       <section className="panel upcoming-events">
         <div className="panel-heading"><h2>Próximos Eventos</h2><button className="panel-link" onClick={() => setView("Semana")} type="button">Ver todos <ArrowRight size={13} /></button></div>
         {displayedEvents.length ? [...displayedEvents].sort((a, b) => a.startsAt.localeCompare(b.startsAt)).slice(0, 3).map((event) => {
-          const starts = new Date(event.startsAt);
-          const ends = new Date(event.endsAt);
-          const timeText = sameDay(starts, clockNow)
-            ? `Hoje, ${starts.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} – ${ends.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`
-            : `${formatShortWeekday(starts)}, ${formatDateDayMonth(starts)} – ${starts.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`;
+          const starts = parseAppDateTime(event.startsAt);
+          const ends = parseAppDateTime(event.endsAt);
+          const timeText = starts && ends
+            ? sameDay(starts, clockNow)
+              ? `Hoje, ${formatTimeHm(starts)} – ${formatTimeHm(ends)}`
+              : `${formatShortWeekday(starts)}, ${formatDateDayMonth(starts)} – ${formatTimeHm(starts)}`
+            : event.startsAt;
           return (
             <button className="upcoming-event-row" key={event.id} onClick={() => setSelectedId(event.id)} type="button">
               <i style={{ background: eventColor(event.category) }} />
@@ -262,22 +287,52 @@ function AgendaScreen({ events, onCreate, onUpdate, onDelete }: { events: Calend
         <div className="mini-calendar-grid">{["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"].map((day) => <span className="weekday" key={day}>{day}</span>)}{monthCells.map((day, index) => <button className={`${day < 1 || day > monthDays ? "muted" : ""} ${day === date.getDate() ? "selected" : ""}`} disabled={day < 1 || day > monthDays} key={index} onClick={() => setDate(new Date(date.getFullYear(), date.getMonth(), day))} type="button">{day < 1 ? new Date(date.getFullYear(), date.getMonth(), 0).getDate() + day : day > monthDays ? day - monthDays : day}</button>)}</div>
       </section>
     </div>
-    {dialogEvent !== undefined && <CalendarEventDialog event={dialogEvent} onClose={() => setDialogEvent(undefined)} onSubmit={async (input) => { const result = dialogEvent ? await onUpdate(dialogEvent.id, input) : await onCreate(input); setSelectedId(result.id); setDialogEvent(undefined); }} />}
+    {dialogEvent !== undefined && <CalendarEventDialog defaultDate={date} event={dialogEvent} onClose={() => setDialogEvent(undefined)} onSubmit={async (input) => {
+      const result = dialogEvent ? await onUpdate(dialogEvent.id, input) : await onCreate(input);
+      const savedStart = parseAppDateTime(result.startsAt);
+      if (savedStart) setDate(savedStart);
+      setSelectedId(result.id);
+      setDialogEvent(undefined);
+    }} />}
+    {deleteTarget && (
+      <ConfirmDialog
+        title="Excluir evento?"
+        description={`O evento “${deleteTarget.title}” será removido permanentemente da agenda.`}
+        confirmLabel="Excluir evento"
+        busy={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void confirmRemoveEvent()}
+      />
+    )}
   </div>;
 }
 
-function CalendarEventDialog({ event, onClose, onSubmit }: { event: CalendarEventDto | null; onClose: () => void; onSubmit: (input: CalendarEventInput) => Promise<void> }) {
+function CalendarEventDialog({ defaultDate, event, onClose, onSubmit }: { defaultDate: Date; event: CalendarEventDto | null; onClose: () => void; onSubmit: (input: CalendarEventInput) => Promise<void> }) {
+  const initialSlot = useMemo(() => defaultEventSlot(defaultDate), [defaultDate]);
   const [title, setTitle] = useState(event?.title ?? "");
   const [category, setCategory] = useState(event?.category ?? "");
   const [description, setDescription] = useState(event?.description ?? "");
-  const [startsAt, setStartsAt] = useState(event?.startsAt.slice(0, 16) ?? "");
-  const [endsAt, setEndsAt] = useState(event?.endsAt.slice(0, 16) ?? "");
+  const [startsAt, setStartsAt] = useState(event ? toDateTimeLocalValue(event.startsAt) : initialSlot.startsAt);
+  const [endsAt, setEndsAt] = useState(event ? toDateTimeLocalValue(event.endsAt) : initialSlot.endsAt);
   const [reminder, setReminder] = useState(event?.reminderMinutes?.toString() ?? "30");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const handleStartChange = (nextStart: string) => {
+    setStartsAt(nextStart);
+    const parsedStart = parseAppDateTime(nextStart);
+    const parsedEnd = parseAppDateTime(endsAt);
+    if (parsedStart && (!parsedEnd || parsedEnd.getTime() <= parsedStart.getTime())) {
+      setEndsAt(addHoursToLocalInput(nextStart, 1));
+    }
+  };
+
   const submit = async (formEvent: FormEvent<HTMLFormElement>) => {
     formEvent.preventDefault();
-    if (new Date(endsAt) <= new Date(startsAt)) return setError("O horário de término deve ser posterior ao início.");
+    const parsedStart = parseAppDateTime(startsAt);
+    const parsedEnd = parseAppDateTime(endsAt);
+    if (!parsedStart || !parsedEnd) return setError("Informe datas e horários de início e término válidos.");
+    if (parsedEnd.getTime() <= parsedStart.getTime()) return setError("O horário de término deve ser posterior ao início.");
     setSaving(true);
     setError(null);
     try {
@@ -288,13 +343,14 @@ function CalendarEventDialog({ event, onClose, onSubmit }: { event: CalendarEven
       setSaving(false);
     }
   };
-  return <div className="task-dialog-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}><section className="task-dialog panel" role="dialog" aria-modal="true" aria-labelledby="calendar-event-dialog-title"><div className="task-dialog-heading"><div><span className="eyebrow">AGENDA</span><h2 id="calendar-event-dialog-title">{event ? "Editar evento" : "Novo evento"}</h2></div><button onClick={onClose} disabled={saving} aria-label="Fechar formulário" type="button"><X size={18} /></button></div><form onSubmit={(formEvent) => void submit(formEvent)}><label>Título <span aria-hidden="true">*</span><input autoFocus maxLength={120} required value={title} onChange={(inputEvent) => setTitle(inputEvent.target.value)} placeholder="Ex.: Reunião do projeto" /></label><label>Categoria <span aria-hidden="true">*</span><input maxLength={60} required value={category} onChange={(inputEvent) => setCategory(inputEvent.target.value)} placeholder="Ex.: Trabalho" /></label><label>Descrição <small>(opcional)</small><textarea maxLength={1000} value={description} onChange={(inputEvent) => setDescription(inputEvent.target.value)} placeholder="Detalhes do evento" /></label><label>Início<input type="datetime-local" required value={startsAt} onChange={(inputEvent) => setStartsAt(inputEvent.target.value)} /></label><label>Término<input type="datetime-local" required value={endsAt} onChange={(inputEvent) => setEndsAt(inputEvent.target.value)} /></label><label>Lembrete<select value={reminder} onChange={(inputEvent) => setReminder(inputEvent.target.value)}><option value="none">Sem lembrete</option><option value="0">No horário</option><option value="15">15 min antes</option><option value="30">30 min antes</option><option value="60">1 hora antes</option><option value="1440">1 dia antes</option></select></label>{error && <p className="form-error" role="alert">{error}</p>}<div className="task-dialog-actions"><button className="secondary-action" disabled={saving} onClick={onClose} type="button">Cancelar</button><button className="primary-action" disabled={saving} type="submit">{saving ? "Salvando…" : event ? "SALVAR ALTERAÇÕES" : "CRIAR EVENTO"}</button></div></form></section></div>;
+  return <div className="task-dialog-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}><section className="task-dialog panel" role="dialog" aria-modal="true" aria-labelledby="calendar-event-dialog-title"><div className="task-dialog-heading"><div><span className="eyebrow">AGENDA</span><h2 id="calendar-event-dialog-title">{event ? "Editar evento" : "Novo evento"}</h2></div><button onClick={onClose} disabled={saving} aria-label="Fechar formulário" type="button"><X size={18} /></button></div><form onSubmit={(formEvent) => void submit(formEvent)}><label>Título <span aria-hidden="true">*</span><input autoFocus maxLength={120} required value={title} onChange={(inputEvent) => setTitle(inputEvent.target.value)} placeholder="Ex.: Reunião do projeto" /></label><label>Categoria <span aria-hidden="true">*</span><input maxLength={60} required value={category} onChange={(inputEvent) => setCategory(inputEvent.target.value)} placeholder="Ex.: Trabalho" /></label><label>Descrição <small>(opcional)</small><textarea maxLength={1000} value={description} onChange={(inputEvent) => setDescription(inputEvent.target.value)} placeholder="Detalhes do evento" /></label><label>Início<input type="datetime-local" required value={startsAt} onChange={(inputEvent) => handleStartChange(inputEvent.target.value)} /></label><label>Término<input type="datetime-local" required value={endsAt} onChange={(inputEvent) => setEndsAt(inputEvent.target.value)} /></label><label>Lembrete<select value={reminder} onChange={(inputEvent) => setReminder(inputEvent.target.value)}><option value="none">Sem lembrete</option><option value="0">No horário</option><option value="15">15 min antes</option><option value="30">30 min antes</option><option value="60">1 hora antes</option><option value="1440">1 dia antes</option></select></label>{error && <p className="form-error" role="alert">{error}</p>}<div className="task-dialog-actions"><button className="secondary-action" disabled={saving} onClick={onClose} type="button">Cancelar</button><button className="primary-action" disabled={saving} type="submit">{saving ? "Salvando…" : event ? "SALVAR ALTERAÇÕES" : "CRIAR EVENTO"}</button></div></form></section></div>;
 }
 
 function NotificationsScreen({ notifications, onMarkAll, onMarkOne, onDelete }: { notifications: NotificationDto[]; onMarkAll: () => Promise<void>; onMarkOne: (id: string) => Promise<void>; onDelete: (id: string) => Promise<void> }) {
   const [filter, setFilter] = useState<"Todas" | "Não Lidas" | "Lidas" | "Urgentes">("Todas");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<"recent" | "oldest">("recent");
+  const [deleteTarget, setDeleteTarget] = useState<NotificationDto | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const unread = notifications.filter((item) => !item.isRead).length;
@@ -342,9 +398,23 @@ function NotificationsScreen({ notifications, onMarkAll, onMarkOne, onDelete }: 
       </section>
       <aside className="panel notification-detail-panel">
         <div className="panel-heading"><h2>Detalhes da Notificação</h2><button aria-label="Limpar seleção" onClick={() => setSelectedId(null)} type="button"><X size={16} /></button></div>
-        {selected ? <NotificationDetails item={selected} busy={busy} onMarkRead={() => void markRead(selected.id)} onDelete={() => { if (window.confirm("Excluir esta notificação?")) void deleteOne(selected.id); }} /> : <div className="screen-empty"><Bell size={22} /><strong>Selecione uma notificação</strong><span>Os detalhes aparecerão aqui.</span></div>}
+        {selected ? <NotificationDetails item={selected} busy={busy} onMarkRead={() => void markRead(selected.id)} onDelete={() => setDeleteTarget(selected)} /> : <div className="screen-empty"><Bell size={22} /><strong>Selecione uma notificação</strong><span>Os detalhes aparecerão aqui.</span></div>}
       </aside>
     </div>
+    {deleteTarget && (
+      <ConfirmDialog
+        title="Excluir notificação?"
+        description={`A notificação “${deleteTarget.title}” será removida permanentemente.`}
+        confirmLabel="Excluir notificação"
+        busy={busy}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          const id = deleteTarget.id;
+          setDeleteTarget(null);
+          void deleteOne(id);
+        }}
+      />
+    )}
   </div>;
 }
 
@@ -366,7 +436,6 @@ function NotificationRow({ item, selected, onSelect }: { item: NotificationDto; 
 }
 
 function NotificationDetails({ item, busy, onMarkRead, onDelete }: { item: NotificationDto; busy: boolean; onMarkRead: () => void; onDelete: () => void }) {
-  const createdAt = item.createdAt ? new Date(item.createdAt.includes("T") ? item.createdAt : `${item.createdAt.replace(" ", "T")}Z`) : null;
   const visual = notificationVisual(item);
   return <>
     <div className="notification-detail-header">
@@ -378,7 +447,7 @@ function NotificationDetails({ item, busy, onMarkRead, onDelete }: { item: Notif
     </div>
     <p className="notification-detail-message">{item.message}</p>
     <div className="notification-detail-meta">
-      <span><CalendarDays size={15} />Data: {createdAt && !Number.isNaN(createdAt.getTime()) ? createdAt.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "Data indisponível"}</span>
+      <span><CalendarDays size={15} />Data: {formatFullDateTimePtBr(item.createdAt)}</span>
       <span><Tag size={15} />Categoria: {item.category}</span>
     </div>
     <div className="notification-detail-actions">
@@ -403,7 +472,10 @@ function ReportsScreen({ data }: { data: DashboardDto }) {
   const cutoff = Date.now() - periodDays * 86_400_000;
   const history = period === "7" ? data.history.slice(-7) : data.history;
   const activity = [...data.notifications]
-    .filter((item) => !item.createdAt || new Date(item.createdAt).getTime() >= cutoff)
+    .filter((item) => {
+      const parsed = parseAppDateTime(item.createdAt);
+      return !parsed || parsed.getTime() >= cutoff;
+    })
     .sort((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? "")).slice(0, 4);
   const tabIcons = { Produtividade: TrendingUp, Tarefas: ListTodo, Agenda: CalendarDays, Tempo: Clock3 };
 
@@ -480,7 +552,7 @@ function TaskReportPanel({ data }: { data: DashboardDto }) {
 
 function EventReportPanel({ events }: { events: CalendarEventDto[] }) {
   const sorted = [...events].sort((left, right) => left.startsAt.localeCompare(right.startsAt));
-  return <section className="panel report-status-panel"><div className="panel-heading"><h2>EVENTOS NA AGENDA</h2><span>{events.length} eventos</span></div>{sorted.slice(0, 8).map((event) => <div className="report-event-row" key={event.id}><CalendarDays size={16} /><span><strong>{event.title}</strong><small>{event.category}</small></span><time>{new Date(event.startsAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</time></div>)}{!events.length && <div className="screen-empty compact"><strong>Nenhum evento registrado</strong><span>Crie eventos pela Agenda para gerar este relatório.</span></div>}<Link className="panel-footer-link" href="/agenda">Abrir Agenda <ArrowRight size={13} /></Link></section>;
+  return <section className="panel report-status-panel"><div className="panel-heading"><h2>EVENTOS NA AGENDA</h2><span>{events.length} eventos</span></div>{sorted.slice(0, 8).map((event) => <div className="report-event-row" key={event.id}><CalendarDays size={16} /><span><strong>{event.title}</strong><small>{event.category}</small></span><time>{formatFullDateTimePtBr(event.startsAt)}</time></div>)}{!events.length && <div className="screen-empty compact"><strong>Nenhum evento registrado</strong><span>Crie eventos pela Agenda para gerar este relatório.</span></div>}<Link className="panel-footer-link" href="/agenda">Abrir Agenda <ArrowRight size={13} /></Link></section>;
 }
 
 function HistoryTrendChart({ points }: { points: DashboardDto["history"] }) {
@@ -657,7 +729,7 @@ function SummaryTile({ icon, title, value, tone, sparkline }: { icon: React.Reac
 
 function notificationTrend(notifications: NotificationDto[]): number[] {
   const timestamps = notifications
-    .map(({ createdAt }) => createdAt ? new Date(createdAt.includes("T") ? createdAt : `${createdAt.replace(" ", "T")}Z`).getTime() : Number.NaN)
+    .map(({ createdAt }) => parseAppDateTime(createdAt)?.getTime() ?? Number.NaN)
     .filter((value) => !Number.isNaN(value))
     .sort((a, b) => a - b);
   if (!timestamps.length) return [0, 0, 0, 0, 0, 0];
@@ -677,7 +749,7 @@ function notificationTrend(notifications: NotificationDto[]): number[] {
 }
 
 function sameDay(left: Date, right: Date) {
-  return left.getFullYear() === right.getFullYear() && left.getMonth() === right.getMonth() && left.getDate() === right.getDate();
+  return sameCalendarDay(left, right);
 }
 
 function eventColumnPositions(events: CalendarEventDto[]) {
@@ -687,8 +759,8 @@ function eventColumnPositions(events: CalendarEventDto[]) {
   let group: CalendarEventDto[] = [];
   let groupEnd = Number.NEGATIVE_INFINITY;
   for (const event of ordered) {
-    const start = new Date(event.startsAt).getTime();
-    const end = new Date(event.endsAt).getTime();
+    const start = parseAppDateTime(event.startsAt)?.getTime() ?? 0;
+    const end = parseAppDateTime(event.endsAt)?.getTime() ?? start;
     if (group.length && start >= groupEnd) {
       groups.push(group);
       group = [];
@@ -702,8 +774,8 @@ function eventColumnPositions(events: CalendarEventDto[]) {
     const laneEnds: number[] = [];
     const assigned: { id: string; lane: number }[] = [];
     for (const event of cluster) {
-      const start = new Date(event.startsAt).getTime();
-      const end = new Date(event.endsAt).getTime();
+      const start = parseAppDateTime(event.startsAt)?.getTime() ?? 0;
+      const end = parseAppDateTime(event.endsAt)?.getTime() ?? start;
       let lane = laneEnds.findIndex((laneEnd) => laneEnd <= start);
       if (lane === -1) {
         lane = laneEnds.length;

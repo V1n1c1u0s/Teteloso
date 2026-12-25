@@ -92,8 +92,9 @@ test("task creation and progress updates work across route navigation", async ({
   await page.getByPlaceholder("Ex.: Revisar relatório mensal").fill("Revisar fluxo diário");
   await page.getByRole("button", { name: "SALVAR ALTERAÇÕES" }).click();
   await expect(page.getByText("Revisar fluxo diário").first()).toBeVisible();
-  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Excluir Revisar fluxo diário" }).click();
+  await expect(page.getByRole("alertdialog", { name: "Excluir tarefa?" })).toBeVisible();
+  await page.getByRole("button", { name: "Excluir tarefa" }).click();
   await expect(page.getByText("Revisar fluxo diário")).toHaveCount(0);
 });
 
@@ -129,8 +130,9 @@ test("calendar event CRUD and notification filters are usable", async ({ page })
   await page.getByLabel(/título/i).last().fill("Consulta revisada");
   await page.getByRole("button", { name: "SALVAR ALTERAÇÕES" }).click();
   await expect(page.getByText("Consulta revisada").first()).toBeVisible();
-  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Excluir", exact: true }).click();
+  await expect(page.getByRole("alertdialog", { name: "Excluir evento?" })).toBeVisible();
+  await page.getByRole("button", { name: "Excluir evento" }).click();
   await expect(page.getByText("Consulta revisada")).toHaveCount(0);
   await page.goto("/notificacoes");
   await page.getByRole("button", { name: /urgentes/i }).click();
@@ -139,8 +141,9 @@ test("calendar event CRUD and notification filters are usable", async ({ page })
   await page.getByRole("button", { name: "Marcar como lida" }).click();
   await expect(page.getByText("Categoria: Tarefas")).toBeVisible();
   await expect(page.getByRole("button", { name: "Já lida" })).toBeDisabled();
-  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Excluir", exact: true }).click();
+  await expect(page.getByRole("alertdialog", { name: "Excluir notificação?" })).toBeVisible();
+  await page.getByRole("button", { name: "Excluir notificação" }).click();
   await expect(page.getByText("Prazo da tarefa: Finalizar relatório do projeto")).toHaveCount(0);
 });
 
@@ -195,4 +198,26 @@ test("global search navigates to matching tasks", async ({ page }) => {
   await expect(page.getByRole("link", { name: /Planejar TCC/ })).toBeVisible();
   await page.getByRole("link", { name: /Planejar TCC/ }).click();
   await expect(page).toHaveURL(/tarefas/);
+});
+
+test("agenda expands hour axis for late-night events and preserves task due times", async ({ page }) => {
+  await page.setViewportSize({ width: 1536, height: 1024 });
+  await page.clock.install({ time: new Date("2025-05-24T14:32:08") });
+  await page.goto("/agenda");
+  await page.getByRole("button", { name: /novo evento/i }).click();
+  await page.getByLabel(/título/i).fill("Deploy noturno");
+  await page.getByLabel(/categoria/i).fill("Trabalho");
+  await page.getByRole("textbox", { name: /^Início$/ }).fill("2025-05-24T21:30");
+  await page.getByRole("textbox", { name: /^Término$/ }).fill("2025-05-24T22:30");
+  await page.getByRole("button", { name: "CRIAR EVENTO" }).click();
+  await expect(page.getByText("Deploy noturno").first()).toBeVisible();
+  await expect(page.locator(".week-time-axis").getByText("22:00")).toBeVisible();
+  await expect(page.locator(".event-detail").getByText("21:30 – 22:30")).toBeVisible();
+
+  await page.goto("/tarefas");
+  await page.getByRole("textbox", { name: "Título" }).fill("Enviar relatório final");
+  await page.getByPlaceholder("Categoria").fill("Trabalho");
+  await page.getByLabel(/^Prazo$/).fill("2025-05-24T19:45");
+  await page.getByRole("button", { name: /criar tarefa/i }).last().click();
+  await expect(page.locator(".task-table-row").filter({ hasText: "Enviar relatório final" }).getByText("Hoje 19:45")).toBeVisible();
 });
