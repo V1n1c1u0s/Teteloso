@@ -19,7 +19,8 @@
 - [ ] **Data safety: schema guards, backups, threat model, and CI (`Task 07`)** — Reject schema downgrades with pre-migration encrypted snapshots, add migration `v4` `CHECK` constraints on `tasks`, wire encrypted backup/recovery (or gate unfinished tabs), publish threat-model ADR, and add GitHub Actions CI with `cargo deny`/`npm audit`.
 - [ ] **Architecture refactor: concurrency, contracts, UTC time, and asset hygiene (`Task 08`)** — Move commands off the main thread, cache `PRAGMA quick_check`, remove `serde` from domain and encapsulate `AppState`, split `get_dashboard`, prevent silent in-memory fallback, migrate timestamps to UTC with dynamic `overdue`, separate `CalendarEvent` errors, and unify SVG asset sources.
 - [x] **UI visual fidelity & layout polish (`Task 09`)** — Closed audited visual, typographic, grid-organization, and component-styling gaps across all six screens against `data/raw/ui/*.png` without fabricating data, verified via updated Playwright captures (`evals/traces/task-9/`) and scorecard.
-- [ ] **Add focus-session tracking and native reminders** — Persist start/stop focus sessions for the Reports `Tempo` metric and schedule configured calendar/task reminders through native desktop notifications.
+- [x] **Add native desktop notifications and scheduled reminders** — Wired `tauri-plugin-notification`, migration `v4` deduplicated delivery (`delivered_reminders` + `app_preferences`), 30s background scheduler for overdue/due-soon tasks and calendar reminders, task-completion and event-creation notifications, live UI sync, and Settings → Notificações controls.
+- [ ] **Add focus-session tracking** — Persist start/stop focus sessions for the Reports `Tempo` metric.
 - [ ] **Run platform release checks** — Verify OS credential-store behavior on each target and package the Tauri desktop build.
 
 ## Later

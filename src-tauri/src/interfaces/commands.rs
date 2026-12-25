@@ -1,14 +1,21 @@
-use tauri::State;
+use tauri::{AppHandle, Emitter, Runtime, State};
 
 use crate::{
-    application::use_cases::{
-        CreateCalendarEvent, CreateTask, DeleteCalendarEvent, DeleteNotification, DeleteTask,
-        GetDashboard, MarkAllNotificationsRead, MarkNotificationRead, UpdateCalendarEvent,
-        UpdateTask, UpdateTaskProgress,
+    application::{
+        ports::{NativeNotificationDispatcher, NotificationRepository, PreferenceRepository},
+        use_cases::{
+            CreateCalendarEvent, CreateTask, DeleteCalendarEvent, DeleteNotification, DeleteTask,
+            EvaluateDueNotifications, GetDashboard, MarkAllNotificationsRead, MarkNotificationRead,
+            UpdateCalendarEvent, UpdateTask, UpdateTaskProgress,
+        },
     },
-    infrastructure::persistence::repositories::{
-        SqliteCalendarEventRepository, SqliteNotificationRepository, SqliteSystemHealthProvider,
-        SqliteTaskRepository,
+    domain::notification::{Notification, Severity},
+    infrastructure::{
+        notifications::native_notifier::TauriNativeNotificationDispatcher,
+        persistence::repositories::{
+            SqliteCalendarEventRepository, SqliteNotificationRepository,
+            SqlitePreferenceRepository, SqliteSystemHealthProvider, SqliteTaskRepository,
+        },
     },
     interfaces::{
         dto::{
@@ -35,14 +42,20 @@ pub fn get_dashboard(state: State<'_, AppState>) -> Result<DashboardDto, String>
 }
 
 #[tauri::command]
-pub fn create_calendar_event(
+pub fn create_calendar_event<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     request: CalendarEventRequestDto,
 ) -> Result<CalendarEventDto, String> {
-    CreateCalendarEvent::new(SqliteCalendarEventRepository::new(state.connection.clone()))
-        .execute(request.into())
-        .map(CalendarEventDto::from)
-        .map_err(|error| error.to_string())
+    let now = state.now();
+    let notifications = SqliteNotificationRepository::new(state.connection.clone());
+    let event =
+        CreateCalendarEvent::new(SqliteCalendarEventRepository::new(state.connection.clone()))
+            .execute_with_notification(request.into(), &notifications, now)
+            .map(CalendarEventDto::from)
+            .map_err(|error| error.to_string())?;
+    let _ = app.emit("notifications-updated", ());
+    Ok(event)
 }
 
 #[tauri::command]
@@ -65,7 +78,8 @@ pub fn delete_calendar_event(state: State<'_, AppState>, event_id: String) -> Re
 }
 
 #[tauri::command]
-pub fn create_task(
+pub fn create_task<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     request: CreateTaskRequestDto,
 ) -> Result<TaskDto, String> {
@@ -73,19 +87,33 @@ pub fn create_task(
     let task = CreateTask::new(SqliteTaskRepository::new(state.connection.clone()))
         .execute_at(request.into(), now)
         .map_err(|error| error.to_string())?;
+    let _ = app.emit("notifications-updated", ());
     Ok(task_to_dto(task, now))
 }
 
 #[tauri::command]
-pub fn update_task_progress(
+pub fn update_task_progress<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     task_id: String,
     progress: u8,
 ) -> Result<TaskDto, String> {
     let now = state.now();
-    let task = UpdateTaskProgress::new(SqliteTaskRepository::new(state.connection.clone()))
-        .execute_at(&task_id, progress, now)
-        .map_err(|error| error.to_string())?;
+    let notifications = SqliteNotificationRepository::new(state.connection.clone());
+    let (task, emitted) =
+        UpdateTaskProgress::new(SqliteTaskRepository::new(state.connection.clone()))
+            .execute_at_with_notification(&task_id, progress, &notifications, now)
+            .map_err(|error| error.to_string())?;
+    if let Some(notice) = emitted {
+        let _ = app.emit("notifications-updated", ());
+        let reminders_enabled = SqlitePreferenceRepository::new(state.connection.clone())
+            .get_reminders_enabled()
+            .unwrap_or(true);
+        if reminders_enabled {
+            let _ =
+                TauriNativeNotificationDispatcher::new(app).send(&notice.title, &notice.message);
+        }
+    }
     Ok(task_to_dto(task, now))
 }
 
@@ -134,4 +162,79 @@ pub fn delete_notification(
     DeleteNotification::new(SqliteNotificationRepository::new(state.connection.clone()))
         .execute(&notification_id)
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn get_reminders_enabled(state: State<'_, AppState>) -> Result<bool, String> {
+    SqlitePreferenceRepository::new(state.connection.clone())
+        .get_reminders_enabled()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn set_reminders_enabled(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    SqlitePreferenceRepository::new(state.connection.clone())
+        .set_reminders_enabled(enabled)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn send_test_notification<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let now = state.now();
+    let notification = Notification {
+        id: uuid::Uuid::new_v4().to_string(),
+        title: "Notificação de teste".into(),
+        message: "As notificações do Teteloso estão ativas e funcionando.".into(),
+        category: "Sistema".into(),
+        severity: Severity::Info,
+        is_read: false,
+        created_at: now.format("%Y-%m-%dT%H:%M:%S").to_string(),
+    };
+    SqliteNotificationRepository::new(state.connection.clone())
+        .insert_notification(&notification)
+        .map_err(|error| error.to_string())?;
+    let _ = app.emit("notifications-updated", ());
+    TauriNativeNotificationDispatcher::new(app)
+        .send(&notification.title, &notification.message)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn sync_due_notifications<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    evaluate_and_dispatch_due_notifications(&app, &state).map_err(|error| error.to_string())
+}
+
+pub fn evaluate_and_dispatch_due_notifications<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &AppState,
+) -> Result<usize, crate::application::ports::ApplicationError> {
+    let connection = state.connection.clone();
+    let emitted = EvaluateDueNotifications::new(
+        SqliteTaskRepository::new(connection.clone()),
+        SqliteCalendarEventRepository::new(connection.clone()),
+        SqliteNotificationRepository::new(connection.clone()),
+    )
+    .execute_at(state.now())?;
+
+    if !emitted.is_empty() {
+        let _ = app.emit("notifications-updated", ());
+        let reminders_enabled = SqlitePreferenceRepository::new(connection)
+            .get_reminders_enabled()
+            .unwrap_or(true);
+        if reminders_enabled {
+            let dispatcher = TauriNativeNotificationDispatcher::new(app.clone());
+            for notice in &emitted {
+                if let Err(error) = dispatcher.send(&notice.title, &notice.message) {
+                    eprintln!("native notification dispatch failed: {error}");
+                }
+            }
+        }
+    }
+    Ok(emitted.len())
 }

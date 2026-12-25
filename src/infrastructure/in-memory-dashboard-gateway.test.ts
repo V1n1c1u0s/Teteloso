@@ -106,4 +106,27 @@ describe("InMemoryDashboardGateway", () => {
     await expect(gateway.updateTaskProgress("missing", 50)).rejects.toThrow();
     await expect(gateway.updateTaskProgress("task-1", 101)).rejects.toThrow();
   });
+
+  it("emits notifications for task completion, calendar events, and test alerts while toggling reminders", async () => {
+    const gateway = new InMemoryDashboardGateway();
+    expect(await gateway.getRemindersEnabled()).toBe(true);
+    await gateway.setRemindersEnabled(false);
+    expect(await gateway.getRemindersEnabled()).toBe(false);
+
+    const task = await gateway.createTask({ title: "Finalizar testes", category: "Qualidade" });
+    await gateway.updateTaskProgress(task.id, 100);
+    await gateway.createCalendarEvent({
+      title: "Revisão de release",
+      category: "Trabalho",
+      startsAt: "2025-05-24T16:00",
+      endsAt: "2025-05-24T17:00",
+      reminderMinutes: 30,
+    });
+    await gateway.sendTestNotification();
+
+    const notices = (await gateway.getDashboard()).notifications;
+    expect(notices.some(({ title, severity }) => title === "Tarefa concluída: Finalizar testes" && severity === "success")).toBe(true);
+    expect(notices.some(({ title, category }) => title === "Evento agendado: Revisão de release" && category === "Agenda")).toBe(true);
+    expect(notices.some(({ title }) => title === "Notificação de teste")).toBe(true);
+  });
 });

@@ -11,6 +11,8 @@ const INITIAL_SCHEMA: &str = include_str!("migrations/v1_initial_schema.sql");
 const REFERENCE_DATA_SCHEMA: &str = include_str!("migrations/v2_reference_data.sql");
 const NOTIFICATION_CATEGORY_SCHEMA: &str =
     include_str!("migrations/v3_notification_categories.sql");
+const DELIVERED_REMINDERS_SCHEMA: &str = include_str!("migrations/v4_delivered_reminders.sql");
+const LATEST_SCHEMA_VERSION: i64 = 4;
 
 #[derive(Debug, Error)]
 pub enum DatabaseError {
@@ -82,12 +84,13 @@ impl EncryptedDatabase {
 
     fn migrate(connection: &Connection) -> Result<(), DatabaseError> {
         let mut version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        while version < 3 {
+        while version < LATEST_SCHEMA_VERSION {
             let next_version = version + 1;
             let migration = match next_version {
                 1 => INITIAL_SCHEMA,
                 2 => REFERENCE_DATA_SCHEMA,
                 3 => NOTIFICATION_CATEGORY_SCHEMA,
+                4 => DELIVERED_REMINDERS_SCHEMA,
                 _ => break,
             };
             let transaction = connection.unchecked_transaction()?;
@@ -138,7 +141,7 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
         assert_eq!(table_exists, 1);
     }
 
@@ -222,7 +225,7 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
         assert_eq!(task, ("Preserve this task".into(), 40, "medium".into()));
         assert_eq!(notice_category, "Sistema");
     }

@@ -308,6 +308,38 @@ impl<R: CalendarEventRepository> CreateCalendarEvent<R> {
         self.repository.insert_event(&event)?;
         Ok(event)
     }
+
+    pub fn execute_with_notification<N: NotificationRepository>(
+        &self,
+        input: CalendarEventInput,
+        notifications: &N,
+        now: NaiveDateTime,
+    ) -> Result<CalendarEvent, ApplicationError> {
+        let event = self.execute(input)?;
+        let schedule_label = match (
+            parse_datetime(&event.starts_at),
+            parse_datetime(&event.ends_at),
+        ) {
+            (Some(starts), Some(ends)) => format!(
+                "{} às {} – {}.",
+                starts.format("%d/%m/%Y"),
+                starts.format("%H:%M"),
+                ends.format("%H:%M")
+            ),
+            _ => format!("{} – {}.", event.starts_at, event.ends_at),
+        };
+        let notification = Notification {
+            id: uuid::Uuid::new_v4().to_string(),
+            title: format!("Evento agendado: {}", event.title),
+            message: schedule_label,
+            category: "Agenda".into(),
+            severity: Severity::Info,
+            is_read: false,
+            created_at: now.format("%Y-%m-%dT%H:%M:%S").to_string(),
+        };
+        notifications.insert_notification(&notification)?;
+        Ok(event)
+    }
 }
 
 impl<R: CalendarEventRepository> UpdateCalendarEvent<R> {
@@ -465,6 +497,164 @@ impl<R: TaskRepository> UpdateTaskProgress<R> {
         self.repository
             .save_task_at(&task, &now.format("%Y-%m-%d %H:%M:%S").to_string())?;
         Ok(task)
+    }
+
+    pub fn execute_at_with_notification<N: NotificationRepository>(
+        &self,
+        id: &str,
+        progress: u8,
+        notifications: &N,
+        now: NaiveDateTime,
+    ) -> Result<(Task, Option<Notification>), ApplicationError> {
+        let existing = self
+            .repository
+            .get_task(id)?
+            .ok_or(ApplicationError::NotFound)?;
+        let previous_status = existing.status;
+        let updated = self.execute_at(id, progress, now)?;
+        let emitted = if previous_status != TaskStatus::Completed
+            && updated.status == TaskStatus::Completed
+        {
+            let notification = Notification {
+                id: uuid::Uuid::new_v4().to_string(),
+                title: format!("Tarefa concluída: {}", updated.title),
+                message: "Parabéns! A tarefa foi concluída.".into(),
+                category: "Tarefas".into(),
+                severity: Severity::Success,
+                is_read: false,
+                created_at: now.format("%Y-%m-%dT%H:%M:%S").to_string(),
+            };
+            notifications.insert_notification(&notification)?;
+            Some(notification)
+        } else {
+            None
+        };
+        Ok((updated, emitted))
+    }
+}
+
+pub struct EvaluateDueNotifications<T, E, N> {
+    task_repository: T,
+    event_repository: E,
+    notification_repository: N,
+}
+
+impl<T, E, N> EvaluateDueNotifications<T, E, N>
+where
+    T: TaskRepository,
+    E: CalendarEventRepository,
+    N: NotificationRepository,
+{
+    pub fn new(task_repository: T, event_repository: E, notification_repository: N) -> Self {
+        Self {
+            task_repository,
+            event_repository,
+            notification_repository,
+        }
+    }
+
+    pub fn execute_at(&self, now: NaiveDateTime) -> Result<Vec<Notification>, ApplicationError> {
+        let mut emitted = Vec::new();
+        let created_at = now.format("%Y-%m-%dT%H:%M:%S").to_string();
+        let recorded_at = now.format("%Y-%m-%d %H:%M:%S").to_string();
+
+        let mut tasks = self.task_repository.list_tasks()?;
+        for task in &mut tasks {
+            if task.status == TaskStatus::Completed {
+                continue;
+            }
+            let Some(due_raw) = task.due_at.clone() else {
+                continue;
+            };
+            let Some(due_at) = parse_datetime(&due_raw) else {
+                continue;
+            };
+            if due_at < now {
+                if task.status != TaskStatus::Overdue {
+                    task.update_progress_at(task.progress, now);
+                    self.task_repository.save_task_at(task, &recorded_at)?;
+                }
+                let dedup_key = format!("task-overdue:{}:{}", task.id, due_raw);
+                let notification = Notification {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    title: format!("Prazo vencido: {}", task.title),
+                    message: format!("O prazo venceu em {}.", due_at.format("%d/%m/%Y às %H:%M")),
+                    category: "Tarefas".into(),
+                    severity: Severity::Error,
+                    is_read: false,
+                    created_at: created_at.clone(),
+                };
+                if self
+                    .notification_repository
+                    .record_reminder_once(&dedup_key, &notification)?
+                {
+                    emitted.push(notification);
+                }
+            } else if due_at - now <= Duration::minutes(30) {
+                let dedup_key = format!("task-due-soon:{}:{}", task.id, due_raw);
+                let notification = Notification {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    title: format!("Prazo próximo: {}", task.title),
+                    message: format!("A tarefa vence às {}.", due_at.format("%H:%M")),
+                    category: "Tarefas".into(),
+                    severity: Severity::Warning,
+                    is_read: false,
+                    created_at: created_at.clone(),
+                };
+                if self
+                    .notification_repository
+                    .record_reminder_once(&dedup_key, &notification)?
+                {
+                    emitted.push(notification);
+                }
+            }
+        }
+
+        let events = self.event_repository.list_events()?;
+        for event in events {
+            let Some(reminder_minutes) = event.reminder_minutes else {
+                continue;
+            };
+            let (Some(starts_at), Some(ends_at)) = (
+                parse_datetime(&event.starts_at),
+                parse_datetime(&event.ends_at),
+            ) else {
+                continue;
+            };
+            let trigger_at = starts_at - Duration::minutes(i64::from(reminder_minutes));
+            if trigger_at <= now && now <= ends_at {
+                let dedup_key = format!(
+                    "event-reminder:{}:{}:{}",
+                    event.id, event.starts_at, reminder_minutes
+                );
+                let message = if reminder_minutes == 0 {
+                    format!("Começa agora ({}).", starts_at.format("%H:%M"))
+                } else {
+                    format!(
+                        "Começa às {} (lembrete de {} min antes).",
+                        starts_at.format("%H:%M"),
+                        reminder_minutes
+                    )
+                };
+                let notification = Notification {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    title: format!("Lembrete: {}", event.title),
+                    message,
+                    category: "Agenda".into(),
+                    severity: Severity::Warning,
+                    is_read: false,
+                    created_at: created_at.clone(),
+                };
+                if self
+                    .notification_repository
+                    .record_reminder_once(&dedup_key, &notification)?
+                {
+                    emitted.push(notification);
+                }
+            }
+        }
+
+        Ok(emitted)
     }
 }
 

@@ -41,6 +41,25 @@ pub trait NotificationRepository {
     fn mark_all_read(&self) -> Result<(), ApplicationError>;
     fn mark_read(&self, id: &str) -> Result<(), ApplicationError>;
     fn delete_notification(&self, id: &str) -> Result<(), ApplicationError>;
+    fn insert_notification(&self, _notification: &Notification) -> Result<(), ApplicationError> {
+        Ok(())
+    }
+    fn record_reminder_once(
+        &self,
+        _dedup_key: &str,
+        _notification: &Notification,
+    ) -> Result<bool, ApplicationError> {
+        Ok(false)
+    }
+}
+
+pub trait PreferenceRepository {
+    fn get_reminders_enabled(&self) -> Result<bool, ApplicationError>;
+    fn set_reminders_enabled(&self, enabled: bool) -> Result<(), ApplicationError>;
+}
+
+pub trait NativeNotificationDispatcher {
+    fn send(&self, title: &str, body: &str) -> Result<(), ApplicationError>;
 }
 
 pub trait SystemHealthProvider {

@@ -4,8 +4,9 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::{
     application::ports::{
-        ApplicationError, CalendarEventRepository, NotificationRepository, SystemHealth,
-        SystemHealthProvider, TaskCreationRepository, TaskHistoryEntry, TaskRepository,
+        ApplicationError, CalendarEventRepository, NotificationRepository, PreferenceRepository,
+        SystemHealth, SystemHealthProvider, TaskCreationRepository, TaskHistoryEntry,
+        TaskRepository,
     },
     domain::{
         calendar_event::CalendarEvent,
@@ -323,6 +324,97 @@ impl NotificationRepository for SqliteNotificationRepository {
         if changed == 0 {
             return Err(ApplicationError::NotFound);
         }
+        Ok(())
+    }
+
+    fn insert_notification(&self, notification: &Notification) -> Result<(), ApplicationError> {
+        let connection = lock_connection(&self.connection)?;
+        connection
+            .execute(
+                "INSERT INTO notifications (id, title, message, category, severity, is_read, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                rusqlite::params![
+                    notification.id,
+                    notification.title,
+                    notification.message,
+                    notification.category,
+                    severity_value(notification.severity),
+                    notification.is_read,
+                    notification.created_at
+                ],
+            )
+            .map_err(repository_error)?;
+        Ok(())
+    }
+
+    fn record_reminder_once(
+        &self,
+        dedup_key: &str,
+        notification: &Notification,
+    ) -> Result<bool, ApplicationError> {
+        let mut connection = lock_connection(&self.connection)?;
+        let transaction = connection.transaction().map_err(repository_error)?;
+        let inserted = transaction
+            .execute(
+                "INSERT OR IGNORE INTO delivered_reminders (dedup_key, delivered_at) VALUES (?1, ?2)",
+                rusqlite::params![dedup_key, notification.created_at],
+            )
+            .map_err(repository_error)?;
+        if inserted == 0 {
+            return Ok(false);
+        }
+        transaction
+            .execute(
+                "INSERT INTO notifications (id, title, message, category, severity, is_read, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                rusqlite::params![
+                    notification.id,
+                    notification.title,
+                    notification.message,
+                    notification.category,
+                    severity_value(notification.severity),
+                    notification.is_read,
+                    notification.created_at
+                ],
+            )
+            .map_err(repository_error)?;
+        transaction.commit().map_err(repository_error)?;
+        Ok(true)
+    }
+}
+
+#[derive(Clone)]
+pub struct SqlitePreferenceRepository {
+    connection: Arc<Mutex<Connection>>,
+}
+
+impl SqlitePreferenceRepository {
+    pub fn new(connection: Arc<Mutex<Connection>>) -> Self {
+        Self { connection }
+    }
+}
+
+impl PreferenceRepository for SqlitePreferenceRepository {
+    fn get_reminders_enabled(&self) -> Result<bool, ApplicationError> {
+        let connection = lock_connection(&self.connection)?;
+        let stored: Option<String> = connection
+            .query_row(
+                "SELECT value FROM app_preferences WHERE key = 'reminders_enabled'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(repository_error)?;
+        Ok(!matches!(stored.as_deref(), Some("false")))
+    }
+
+    fn set_reminders_enabled(&self, enabled: bool) -> Result<(), ApplicationError> {
+        let connection = lock_connection(&self.connection)?;
+        connection
+            .execute(
+                "INSERT INTO app_preferences (key, value) VALUES ('reminders_enabled', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [if enabled { "true" } else { "false" }],
+            )
+            .map_err(repository_error)?;
         Ok(())
     }
 }
@@ -694,5 +786,143 @@ mod tests {
         assert!(listed[0].is_read);
         assert_eq!(health.database_status, "available");
         assert_eq!(health.last_backup.as_deref(), Some("2026-12-14 02:15:00"));
+    }
+
+    #[test]
+    fn evaluates_due_reminders_and_overdue_tasks_once_per_schedule() {
+        use super::SqlitePreferenceRepository;
+        use crate::application::{
+            ports::PreferenceRepository,
+            use_cases::{
+                CalendarEventInput, CreateCalendarEvent, EvaluateDueNotifications,
+                UpdateTaskProgress,
+            },
+        };
+
+        let connection = EncryptedDatabase::open(":memory:", "due-notifications-test-key")
+            .unwrap()
+            .into_shared_connection();
+        let task_repo = SqliteTaskRepository::new(connection.clone());
+        let event_repo = SqliteCalendarEventRepository::new(connection.clone());
+        let notice_repo = SqliteNotificationRepository::new(connection.clone());
+        let pref_repo = SqlitePreferenceRepository::new(connection.clone());
+
+        assert!(pref_repo.get_reminders_enabled().unwrap());
+        pref_repo.set_reminders_enabled(false).unwrap();
+        assert!(!pref_repo.get_reminders_enabled().unwrap());
+        pref_repo.set_reminders_enabled(true).unwrap();
+        assert!(pref_repo.get_reminders_enabled().unwrap());
+
+        let day_one = chrono::NaiveDate::from_ymd_opt(2025, 5, 24)
+            .unwrap()
+            .and_hms_opt(10, 0, 0)
+            .unwrap();
+        let overdue_task = Task::create(
+            "t-overdue".into(),
+            "Enviar relatório".into(),
+            None,
+            "Trabalho".into(),
+            Some("2025-05-24T12:00:00".into()),
+            day_one,
+        )
+        .unwrap();
+        let due_soon_task = Task::create(
+            "t-soon".into(),
+            "Revisar código".into(),
+            None,
+            "Trabalho".into(),
+            Some("2025-05-24T13:50:00".into()),
+            day_one,
+        )
+        .unwrap();
+        let initial_notice = Notification {
+            id: "n-init-1".into(),
+            title: "Criada".into(),
+            message: "msg".into(),
+            category: "Tarefas".into(),
+            severity: Severity::Info,
+            is_read: true,
+            created_at: "2025-05-24T10:00:00".into(),
+        };
+        task_repo
+            .create_task_with_notification(&overdue_task, &initial_notice)
+            .unwrap();
+        task_repo
+            .create_task_with_notification(
+                &due_soon_task,
+                &Notification {
+                    id: "n-init-2".into(),
+                    ..initial_notice.clone()
+                },
+            )
+            .unwrap();
+
+        let created_event = CreateCalendarEvent::new(event_repo.clone())
+            .execute_with_notification(
+                CalendarEventInput {
+                    title: "Daily".into(),
+                    category: "Trabalho".into(),
+                    description: None,
+                    starts_at: "2025-05-24T14:00:00".into(),
+                    ends_at: "2025-05-24T15:00:00".into(),
+                    reminder_minutes: Some(30),
+                },
+                &notice_repo,
+                day_one,
+            )
+            .unwrap();
+        assert!(notice_repo
+            .list_notifications()
+            .unwrap()
+            .iter()
+            .any(|item| item.title == "Evento agendado: Daily" && item.category == "Agenda"));
+
+        let check_time = chrono::NaiveDate::from_ymd_opt(2025, 5, 24)
+            .unwrap()
+            .and_hms_opt(13, 35, 0)
+            .unwrap();
+        let evaluator = EvaluateDueNotifications::new(
+            task_repo.clone(),
+            event_repo.clone(),
+            notice_repo.clone(),
+        );
+        let first_batch = evaluator.execute_at(check_time).unwrap();
+        assert_eq!(first_batch.len(), 3);
+        assert!(first_batch
+            .iter()
+            .any(|n| n.severity == Severity::Error && n.title.contains("Enviar relatório")));
+        assert!(first_batch
+            .iter()
+            .any(|n| n.severity == Severity::Warning && n.title.contains("Revisar código")));
+        assert!(first_batch
+            .iter()
+            .any(|n| n.category == "Agenda" && n.title.contains("Lembrete: Daily")));
+
+        // Second run must NOT duplicate notifications, even if the user deletes one.
+        notice_repo.delete_notification(&first_batch[0].id).unwrap();
+        let second_batch = evaluator.execute_at(check_time).unwrap();
+        assert!(second_batch.is_empty());
+
+        // Rescheduling the event produces a new dedup key: it must not fire before the new trigger time, and fires once reached.
+        let mut rescheduled = created_event;
+        rescheduled.starts_at = "2025-05-24T14:15:00".into();
+        rescheduled.ends_at = "2025-05-24T15:15:00".into();
+        event_repo.save_event(&rescheduled).unwrap();
+        assert!(evaluator.execute_at(check_time).unwrap().is_empty());
+        let rescheduled_time = chrono::NaiveDate::from_ymd_opt(2025, 5, 24)
+            .unwrap()
+            .and_hms_opt(13, 46, 0)
+            .unwrap();
+        let rescheduled_batch = evaluator.execute_at(rescheduled_time).unwrap();
+        assert_eq!(rescheduled_batch.len(), 1);
+        assert!(rescheduled_batch[0].title.contains("Lembrete: Daily"));
+
+        // Completing a task emits a success notification once.
+        let (_, completed_notice) = UpdateTaskProgress::new(task_repo)
+            .execute_at_with_notification("t-soon", 100, &notice_repo, check_time)
+            .unwrap();
+        let completed_notice = completed_notice.unwrap();
+        assert_eq!(completed_notice.severity, Severity::Success);
+        assert!(completed_notice.title.contains("Revisar código"));
     }
 }

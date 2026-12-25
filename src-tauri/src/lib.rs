@@ -3,7 +3,7 @@ pub mod domain;
 pub mod infrastructure;
 pub mod interfaces;
 
-use std::env;
+use std::{env, thread, time::Duration};
 #[cfg(debug_assertions)]
 use std::{
     fs,
@@ -25,6 +25,7 @@ use infrastructure::security::database_key::TestProfileDatabaseKeyProvider;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let result = tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir()?;
             let requested_profile = env::var("TETELOSO_TEST_PROFILE").ok();
@@ -105,7 +106,27 @@ pub fn run() {
             } else {
                 AppState::new(shared_connection)
             };
+            let scheduler_state = state.clone();
+            let scheduler_app = app.handle().clone();
+            let run_background_scheduler = requested_profile.is_none();
             app.manage(state);
+
+            if run_background_scheduler {
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_secs(2));
+                    loop {
+                        if let Err(error) =
+                            interfaces::commands::evaluate_and_dispatch_due_notifications(
+                                &scheduler_app,
+                                &scheduler_state,
+                            )
+                        {
+                            eprintln!("due notification scheduler check failed: {error}");
+                        }
+                        thread::sleep(Duration::from_secs(30));
+                    }
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -119,7 +140,11 @@ pub fn run() {
             interfaces::commands::update_task_progress,
             interfaces::commands::mark_all_notifications_read,
             interfaces::commands::mark_notification_read,
-            interfaces::commands::delete_notification
+            interfaces::commands::delete_notification,
+            interfaces::commands::get_reminders_enabled,
+            interfaces::commands::set_reminders_enabled,
+            interfaces::commands::send_test_notification,
+            interfaces::commands::sync_due_notifications
         ])
         .run(tauri::generate_context!());
 
@@ -252,7 +277,7 @@ mod test_profile_tests {
             [],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         ).unwrap();
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
         assert!(
             counts.0 >= 42 && counts.1 >= 16 && counts.2 >= 8 && counts.3 >= 42,
             "test profile is missing seeded records: {counts:?}"

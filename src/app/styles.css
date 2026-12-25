@@ -1910,6 +1910,8 @@ kbd {
 .about-update-button { align-self: center; min-width: 210px; }
 
 .settings-footnote { margin: 0 0 10px; color: var(--muted); font-size: 12.5px; }
+.setting-action-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 0 8px; flex-wrap: wrap; }
+.setting-action-row .settings-footnote { margin: 0; flex: 1; min-width: 220px; }
 .about-health { display: flex; justify-content: space-between; padding-top: 12px; border-top: 1px solid var(--border-soft); color: #92b6d0; font-size: 13px; }
 .about-health strong { color: var(--green); font-weight: 600; }
 .about-health strong.negative { color: var(--red); }

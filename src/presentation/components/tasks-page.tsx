@@ -9,6 +9,7 @@ import type { CreateTaskInput, DashboardDto, TaskDto, TaskPriority, TaskStatus }
 import { formatCompactTaskDue, parseAppDateTime, toDateTimeLocalValue } from "@/domain/date-time";
 import { GetDashboard } from "@/application/use-cases/get-dashboard";
 import { createDashboardGateway } from "@/infrastructure/dashboard-gateway-factory";
+import { subscribeNotificationUpdates } from "@/infrastructure/notifications-events";
 import { AppShell } from "@/presentation/components/app-shell";
 import { ConfirmDialog } from "@/presentation/components/confirm-dialog";
 
@@ -63,7 +64,8 @@ export function TasksPage() {
 
   useEffect(() => {
     void loadDashboard();
-  }, [loadDashboard]);
+    return subscribeNotificationUpdates(() => { void refreshDashboard(); });
+  }, [loadDashboard, refreshDashboard]);
 
   const tasks = dashboard?.tasks ?? [];
   const taskCounts = useMemo(() => ({
