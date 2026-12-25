@@ -1,0 +1,42 @@
+{
+  "threshold": 32,
+  "note": "Metrics are a visual-difference aid, not a pass/fail fidelity claim.",
+  "screens": [
+    {
+      "screen": "dashboard",
+      "dimensions": "1536x1024",
+      "pixelsOverThreshold32Percent": 15.79,
+      "meanAbsoluteChannelError": 16.96
+    },
+    {
+      "screen": "tasks",
+      "dimensions": "1536x1024",
+      "pixelsOverThreshold32Percent": 16.6,
+      "meanAbsoluteChannelError": 18.25
+    },
+    {
+      "screen": "agenda",
+      "dimensions": "1536x1024",
+      "pixelsOverThreshold32Percent": 14.68,
+      "meanAbsoluteChannelError": 15.67
+    },
+    {
+      "screen": "notifications",
+      "dimensions": "1536x535",
+      "pixelsOverThreshold32Percent": 18.17,
+      "meanAbsoluteChannelError": 18.87
+    },
+    {
+      "screen": "reports",
+      "dimensions": "768x478",
+      "pixelsOverThreshold32Percent": 20.79,
+      "meanAbsoluteChannelError": 20.21
+    },
+    {
+      "screen": "settings",
+      "dimensions": "768x478",
+      "pixelsOverThreshold32Percent": 17.43,
+      "meanAbsoluteChannelError": 18.7
+    }
+  ]
+}

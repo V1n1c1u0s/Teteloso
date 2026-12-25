@@ -26,6 +26,7 @@ for (const [name, route, title] of referenceRoutes) {
       await expect(page.locator(".calendar-panel")).toBeVisible();
       await expect(page.locator(".category-panel")).toBeVisible();
       await expect(page.locator(".notifications-panel")).toBeVisible();
+      await expect(page.getByRole("link", { name: /ver todas as tarefas/i })).toBeInViewport();
     } else if (name === "agenda") {
       await expect(page.locator(".week-calendar")).toBeVisible();
       await expect(page.locator(".event-detail")).toBeVisible();
@@ -185,12 +186,12 @@ test("settings appearance choices persist locally and native integrations are di
 test("global search navigates to matching tasks", async ({ page }) => {
   await page.setViewportSize({ width: 1536, height: 1024 });
   await page.goto("/");
-  await page.getByRole("button", { name: /Buscar tarefas e categorias/i }).click();
+  await page.getByRole("button", { name: /Buscar tarefas, relatórios/i }).click();
   await expect(page.getByRole("dialog", { name: "Busca global" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true })));
   await expect(page.getByRole("dialog", { name: "Busca global" })).toBeVisible();
-  await page.getByPlaceholder("Buscar tarefas e categorias...").fill("Planejar TCC");
+  await page.getByPlaceholder("Buscar tarefas, relatórios...").fill("Planejar TCC");
   await expect(page.getByRole("link", { name: /Planejar TCC/ })).toBeVisible();
   await page.getByRole("link", { name: /Planejar TCC/ }).click();
   await expect(page).toHaveURL(/tarefas/);

@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
-  Bell, CalendarDays, Check, CheckCheck, ChevronLeft, ChevronRight, CircleCheck,
-  Clock3, Database, FileBarChart2, Home, ListTodo, Moon, Plus, Sun, Tag, Trash2, X,
+  ArrowRight, Bell, BookOpen, CalendarDays, Check, CheckCheck, ChevronLeft, ChevronRight,
+  CircleCheck, Clock3, Code2, Database, Dumbbell, FileBarChart2, Globe, HardDrive, Home,
+  Info, LayoutGrid, ListTodo, Moon, Palette, Pencil, Plus, Settings, Shield, Star, Sun,
+  Tag, Trash2, TrendingUp, Video, X,
 } from "lucide-react";
 import type { CalendarEventDto, CalendarEventInput, DashboardDto, NotificationDto } from "@/domain/dashboard-dto";
 import { GetDashboard } from "@/application/use-cases/get-dashboard";
@@ -13,6 +15,56 @@ import { AppShell, type ScreenName } from "@/presentation/components/app-shell";
 
 const eventColors: Record<string, string> = { Trabalho: "#0b9cf5", Estudo: "#00d7b7", Saúde: "#9e54ff" };
 const eventColor = (category: string) => eventColors[category] ?? "#00c8df";
+
+function capitalize(value: string): string {
+  return value ? `${value.charAt(0).toLocaleUpperCase("pt-BR")}${value.slice(1)}` : value;
+}
+
+function formatMonthYear(date: Date): string {
+  return `${capitalize(date.toLocaleDateString("pt-BR", { month: "long" }))} ${date.getFullYear()}`;
+}
+
+function formatDayMonth(isoDate: string): string {
+  const parts = isoDate.split("-");
+  return parts.length >= 3 ? `${parts[2].slice(0, 2)}/${parts[1]}` : isoDate;
+}
+
+function formatShortWeekday(date: Date): string {
+  return capitalize(date.toLocaleDateString("pt-BR", { weekday: "short" }).replace(/\.$/, ""));
+}
+
+function formatDateDayMonth(date: Date): string {
+  return `${String(date.getDate()).padStart(2, "0")}/${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function formatRelativeTime(isoValue: string | null | undefined, compact = false): string {
+  if (!isoValue) return "";
+  const normalized = isoValue.includes("T") ? isoValue : `${isoValue.replace(" ", "T")}Z`;
+  const parsed = new Date(normalized);
+  if (Number.isNaN(parsed.getTime())) return isoValue;
+  const now = new Date();
+  const time = parsed.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  if (sameDay(parsed, now)) return compact ? time : `Hoje, ${time}`;
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(parsed, yesterday)) return compact ? formatDateDayMonth(parsed) : `Ontem, ${time}`;
+  return compact ? formatDateDayMonth(parsed) : `${formatDateDayMonth(parsed)}, ${time}`;
+}
+
+function EventCategoryIcon({ category, size = 16 }: { category: string; size?: number }) {
+  if (category === "Trabalho") return <Video size={size} />;
+  if (category === "Estudo") return <BookOpen size={size} />;
+  if (category === "Saúde") return <Dumbbell size={size} />;
+  return <CalendarDays size={size} />;
+}
+
+function notificationVisual(item: NotificationDto): { label: string; tone: "error" | "event" | "success" | "info" | "tip"; icon: React.ReactNode } {
+  if (item.severity === "error") return { label: "Urgente", tone: "error", icon: <span className="bang-glyph">!</span> };
+  if (item.category === "Agenda") return { label: "Evento", tone: "event", icon: <CalendarDays size={16} /> };
+  if (item.severity === "success") return { label: "Tarefa", tone: "success", icon: <Check size={17} strokeWidth={2.4} /> };
+  if (item.title.toLocaleLowerCase("pt-BR").includes("bem-vindo")) return { label: "Dica", tone: "tip", icon: <Star size={16} fill="currentColor" /> };
+  return { label: item.category || "Sistema", tone: "info", icon: <Info size={16} /> };
+}
 
 type SecondaryScreen = Exclude<ScreenName, "Dashboard" | "Tarefas">;
 
@@ -98,8 +150,8 @@ function AgendaScreen({ events, onCreate, onUpdate, onDelete }: { events: Calend
     next.setDate(next.getDate() + direction * (view === "Semana" ? 7 : view === "Dia" ? 1 : monthDays));
     setDate(next);
   };
-  const setToday = () => setDate(new Date());
-  const monthTitle = date.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  const monthTitle = formatMonthYear(date);
+  const weekRangeLabel = `${weekDays[0].getDate()} – ${weekDays[6].getDate()} de ${capitalize(date.toLocaleDateString("pt-BR", { month: "long" }))}, ${date.getFullYear()}`;
   const hours = [8, 10, 12, 14, 16, 18, 20];
   useEffect(() => {
     const timer = window.setInterval(() => setClockNow(new Date()), 30_000);
@@ -115,7 +167,22 @@ function AgendaScreen({ events, onCreate, onUpdate, onDelete }: { events: Calend
 
   return <div className="screen-content agenda-reference-screen">
     {actionError && <div className="load-error" role="alert">{actionError}</div>}
-    <div className="agenda-toolbar panel"><div className="screen-tabs">{(["Semana", "Dia", "Mês"] as const).map((item) => <button className={view === item ? "selected" : ""} key={item} onClick={() => setView(item)} type="button">{item}</button>)}</div><div className="period-control"><button aria-label="Período anterior" onClick={() => changePeriod(-1)} type="button"><ChevronLeft size={17} /></button><strong>{view === "Dia" ? date.toLocaleDateString("pt-BR", { dateStyle: "full" }) : view === "Semana" ? `${days[0].getDate()} – ${days[6].getDate()} de ${monthTitle}` : monthTitle}</strong><button aria-label="Próximo período" onClick={() => changePeriod(1)} type="button"><ChevronRight size={17} /></button></div><button className="primary-action" onClick={() => setDialogEvent(null)} type="button"><Plus size={16} /> NOVO EVENTO</button></div>
+    <div className="agenda-toolbar panel">
+      <div className="screen-tabs">
+        {(["Semana", "Dia", "Mês"] as const).map((item) => (
+          <button className={view === item ? "selected" : ""} key={item} onClick={() => setView(item)} type="button">
+            {item === "Mês" ? <LayoutGrid size={14} /> : <CalendarDays size={14} />}
+            {item}
+          </button>
+        ))}
+      </div>
+      <div className="period-control">
+        <button aria-label="Período anterior" onClick={() => changePeriod(-1)} type="button"><ChevronLeft size={16} /></button>
+        <strong>{view === "Dia" ? capitalize(date.toLocaleDateString("pt-BR", { dateStyle: "full" })) : view === "Semana" ? weekRangeLabel : monthTitle}</strong>
+        <button aria-label="Próximo período" onClick={() => changePeriod(1)} type="button"><ChevronRight size={16} /></button>
+      </div>
+      <button className="primary-action" onClick={() => setDialogEvent(null)} type="button"><Plus size={16} /> Novo Evento</button>
+    </div>
     <div className="agenda-reference-main">
       <section className="week-calendar panel" aria-label={view === "Mês" ? "Agenda mensal" : view === "Dia" ? "Agenda diária" : "Agenda semanal"}>
         {view === "Mês" ? <div className="agenda-month-view"><div className="agenda-month-weekdays">{["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"].map((day) => <span key={day}>{day}</span>)}</div><div className="agenda-month-grid">{monthCells.map((day, index) => {
@@ -123,25 +190,78 @@ function AgendaScreen({ events, onCreate, onUpdate, onDelete }: { events: Calend
           const cellDate = new Date(date.getFullYear(), date.getMonth(), day);
           const dayEvents = valid ? scheduled.filter((event) => sameDay(new Date(event.startsAt), cellDate)) : [];
           return <button className={`${valid ? "" : "muted"} ${valid && sameDay(cellDate, date) ? "selected" : ""}`} disabled={!valid} key={index} onClick={() => { setDate(cellDate); setView("Dia"); }} type="button"><strong>{valid ? day : day < 1 ? new Date(date.getFullYear(), date.getMonth(), 0).getDate() + day : day - monthDays}</strong>{dayEvents.slice(0, 2).map((event) => <span key={event.id}>{event.title}</span>)}</button>;
-        })}</div></div> : <><div className="week-grid-header" style={{ gridTemplateColumns: `58px repeat(${days.length}, minmax(0, 1fr))` }}><span />{days.map((day) => <button className={sameDay(day, date) ? "selected" : ""} key={day.toISOString()} onClick={() => { setDate(day); setView("Dia"); }} type="button"><span>{day.toLocaleDateString("pt-BR", { weekday: "short" })}</span><strong>{day.getDate()}</strong></button>)}</div>
-        <div className="week-grid-body"><div className="week-time-axis">{hours.map((hour) => <span key={hour}>{String(hour).padStart(2, "0")}:00</span>)}</div><div className="week-day-columns" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}>{days.map((day) => {
+        })}</div></div> : <><div className="week-grid-header" style={{ gridTemplateColumns: `64px repeat(${days.length}, minmax(0, 1fr))` }}><span />{days.map((day) => <button className={sameDay(day, date) ? "selected" : ""} key={day.toISOString()} onClick={() => { setDate(day); setView("Dia"); }} type="button"><span>{formatShortWeekday(day)}</span><strong>{formatDateDayMonth(day)}</strong></button>)}</div>
+        <div className="week-grid-body"><div className="week-time-axis">{hours.map((hour) => {
+          const collides = showCurrentTime && Math.abs(currentMinute - hour * 60) < 42;
+          return <span className={collides ? "axis-masked" : ""} key={hour}>{String(hour).padStart(2, "0")}:00</span>;
+        })}</div><div className="week-day-columns" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}>{days.map((day) => {
           const dayEvents = displayedEvents.filter((event) => sameDay(new Date(event.startsAt), day));
           const positions = eventColumnPositions(dayEvents);
           return <div className={`week-day-column ${sameDay(day, date) ? "current" : ""}`} key={day.toISOString()}>{dayEvents.map((event) => {
             const due = new Date(event.startsAt);
+            const end = new Date(event.endsAt);
             const minute = due.getHours() * 60 + due.getMinutes();
-            const top = Math.max(0, Math.min(96, ((minute - 8 * 60) / (12 * 60)) * 100));
+            const durationMinutes = Math.max(45, (end.getTime() - due.getTime()) / 60_000);
+            const top = Math.max(0, Math.min(92, ((minute - 8 * 60) / (12 * 60)) * 100));
+            const height = Math.max(10, Math.min(40, (durationMinutes / (12 * 60)) * 100));
             const position = positions.get(event.id) ?? { column: 0, count: 1 };
             const width = 100 / position.count;
-            return <button className={`week-event ${selectedEvent?.id === event.id ? "selected" : ""}`} key={event.id} onClick={() => setSelectedId(event.id)} style={{ top: `${top}%`, left: `calc(${position.column * width}% + 2px)`, width: `calc(${width}% - 4px)`, right: "auto", "--event-color": eventColor(event.category) } as React.CSSProperties} type="button"><strong>{event.title}</strong><small>{due.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</small></button>;
+            return <button className={`week-event ${selectedEvent?.id === event.id ? "selected" : ""}`} key={event.id} onClick={() => setSelectedId(event.id)} style={{ top: `${top}%`, minHeight: `${height}%`, left: `calc(${position.column * width}% + 4px)`, width: `calc(${width}% - 8px)`, right: "auto", "--event-color": eventColor(event.category) } as React.CSSProperties} type="button">
+              <span className="week-event-icon"><EventCategoryIcon category={event.category} size={14} /></span>
+              <strong>{event.title}</strong>
+            </button>;
           })}</div>;
         })}</div>{showCurrentTime && <div className="agenda-current-time" style={{ top: `${currentTimePosition}%` }}><span>{clockNow.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span><i /></div>}</div></>}
         {!displayedEvents.length && <div className="agenda-grid-empty">Nenhum evento neste período.</div>}
       </section>
-      <aside className="event-detail panel"><div className="panel-heading"><h2>DETALHES DO EVENTO</h2><button aria-label="Limpar seleção" onClick={() => setSelectedId(null)} type="button">×</button></div>{selectedEvent ? <><div className="event-detail-title"><span className="event-category-icon" style={{ color: eventColor(selectedEvent.category) }}><CalendarDays size={22} /></span><h3>{selectedEvent.title}</h3></div><p className="event-detail-date"><CalendarDays size={16} />{new Date(selectedEvent.startsAt).toLocaleDateString("pt-BR", { dateStyle: "full" })}</p><p className="event-detail-date"><Clock3 size={16} />{new Date(selectedEvent.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} – {new Date(selectedEvent.endsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</p><span className="event-category-tag" style={{ color: eventColor(selectedEvent.category), borderColor: eventColor(selectedEvent.category) }}>{selectedEvent.category}</span><p className="event-description">{selectedEvent.description || "Sem descrição para este evento."}</p><div className="event-reminder-line"><Bell size={15} /> Lembrete <strong>{selectedEvent.reminderMinutes === null ? "Desativado" : `${selectedEvent.reminderMinutes} min antes`}</strong></div><div className="event-detail-actions"><button className="secondary-action" onClick={() => setDialogEvent(selectedEvent)} type="button">Editar evento</button><button className="danger-action" onClick={() => void removeEvent(selectedEvent.id)} type="button">Excluir</button></div></> : <div className="screen-empty"><CalendarDays size={22} /><strong>Selecione um evento</strong><span>Os eventos da agenda aparecem aqui.</span></div>}</aside>
+      <aside className="event-detail panel">
+        <div className="panel-heading"><h2>Detalhes do Evento</h2><button aria-label="Limpar seleção" onClick={() => setSelectedId(null)} type="button"><X size={16} /></button></div>
+        {selectedEvent ? <>
+          <div className="event-detail-title">
+            <span className="event-category-icon" style={{ color: eventColor(selectedEvent.category) }}><EventCategoryIcon category={selectedEvent.category} size={22} /></span>
+            <h3>{selectedEvent.title}</h3>
+          </div>
+          <p className="event-detail-date"><CalendarDays size={15} />{capitalize(new Date(selectedEvent.startsAt).toLocaleDateString("pt-BR", { weekday: "long" }))}, {new Date(selectedEvent.startsAt).toLocaleDateString("pt-BR")}</p>
+          <p className="event-detail-date"><Clock3 size={15} />{new Date(selectedEvent.startsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} – {new Date(selectedEvent.endsAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</p>
+          <span className="event-category-tag" style={{ color: eventColor(selectedEvent.category), borderColor: eventColor(selectedEvent.category) }}>{selectedEvent.category}</span>
+          <p className="event-description">{selectedEvent.description || "Sem descrição para este evento."}</p>
+          <div className="event-reminder-line"><Bell size={15} /> Lembrete <strong>{selectedEvent.reminderMinutes === null ? "Desativado" : `${selectedEvent.reminderMinutes} min antes`}</strong></div>
+          <div className="event-detail-actions">
+            <button className="secondary-action" onClick={() => setDialogEvent(selectedEvent)} type="button"><Pencil size={14} /> Editar Evento</button>
+            <button className="danger-action" onClick={() => void removeEvent(selectedEvent.id)} type="button"><Trash2 size={14} /> Excluir</button>
+          </div>
+        </> : <div className="screen-empty"><CalendarDays size={22} /><strong>Selecione um evento</strong><span>Os eventos da agenda aparecem aqui.</span></div>}
+      </aside>
     </div>
-    <div className="agenda-reference-bottom"><section className="panel upcoming-events"><div className="panel-heading"><h2>PRÓXIMOS EVENTOS</h2><button onClick={() => setView("Semana")} type="button">Ver todos <ChevronRight size={14} /></button></div>{displayedEvents.length ? [...displayedEvents].sort((a, b) => a.startsAt.localeCompare(b.startsAt)).slice(0, 4).map((event) => <button className="upcoming-event-row" key={event.id} onClick={() => setSelectedId(event.id)} type="button"><i style={{ background: eventColor(event.category) }} /><CalendarDays size={17} /><strong>{event.title}</strong><time>{new Date(event.startsAt).toLocaleDateString("pt-BR", { weekday: "short", hour: "2-digit", minute: "2-digit" })}</time><span>{event.category}</span></button>) : <div className="screen-empty compact"><strong>Nenhum evento neste período</strong><span>Crie um evento para vê-lo na agenda.</span></div>}</section>
-      <section className="panel mini-agenda-calendar"><div className="panel-heading"><button aria-label="Mês anterior" onClick={() => setDate(new Date(date.getFullYear(), date.getMonth() - 1, 1))} type="button"><ChevronLeft size={16} /></button><h2>{monthTitle}</h2><button aria-label="Próximo mês" onClick={() => setDate(new Date(date.getFullYear(), date.getMonth() + 1, 1))} type="button"><ChevronRight size={16} /></button></div><div className="mini-calendar-grid">{["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"].map((day) => <span className="weekday" key={day}>{day}</span>)}{monthCells.map((day, index) => <button className={`${day < 1 || day > monthDays ? "muted" : ""} ${day === date.getDate() ? "selected" : ""}`} disabled={day < 1 || day > monthDays} key={index} onClick={() => setDate(new Date(date.getFullYear(), date.getMonth(), day))} type="button">{day < 1 ? new Date(date.getFullYear(), date.getMonth(), 0).getDate() + day : day > monthDays ? day - monthDays : day}</button>)}</div><button className="today-link" onClick={setToday} type="button">Ir para hoje</button></section></div>
+    <div className="agenda-reference-bottom">
+      <section className="panel upcoming-events">
+        <div className="panel-heading"><h2>Próximos Eventos</h2><button className="panel-link" onClick={() => setView("Semana")} type="button">Ver todos <ArrowRight size={13} /></button></div>
+        {displayedEvents.length ? [...displayedEvents].sort((a, b) => a.startsAt.localeCompare(b.startsAt)).slice(0, 3).map((event) => {
+          const starts = new Date(event.startsAt);
+          const ends = new Date(event.endsAt);
+          const timeText = sameDay(starts, clockNow)
+            ? `Hoje, ${starts.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} – ${ends.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`
+            : `${formatShortWeekday(starts)}, ${formatDateDayMonth(starts)} – ${starts.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`;
+          return (
+            <button className="upcoming-event-row" key={event.id} onClick={() => setSelectedId(event.id)} type="button">
+              <i style={{ background: eventColor(event.category) }} />
+              <span className="upcoming-event-icon" style={{ color: eventColor(event.category) }}><EventCategoryIcon category={event.category} size={16} /></span>
+              <strong>{event.title}</strong>
+              <time>{timeText}</time>
+              <span className="upcoming-event-badge" style={{ color: eventColor(event.category), borderColor: eventColor(event.category) }}>{event.category}</span>
+            </button>
+          );
+        }) : <div className="screen-empty compact"><strong>Nenhum evento neste período</strong><span>Crie um evento para vê-lo na agenda.</span></div>}
+      </section>
+      <section className="panel mini-agenda-calendar">
+        <div className="panel-heading">
+          <button aria-label="Mês anterior" onClick={() => setDate(new Date(date.getFullYear(), date.getMonth() - 1, 1))} type="button"><ChevronLeft size={16} /></button>
+          <h2>{monthTitle}</h2>
+          <button aria-label="Próximo mês" onClick={() => setDate(new Date(date.getFullYear(), date.getMonth() + 1, 1))} type="button"><ChevronRight size={16} /></button>
+        </div>
+        <div className="mini-calendar-grid">{["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"].map((day) => <span className="weekday" key={day}>{day}</span>)}{monthCells.map((day, index) => <button className={`${day < 1 || day > monthDays ? "muted" : ""} ${day === date.getDate() ? "selected" : ""}`} disabled={day < 1 || day > monthDays} key={index} onClick={() => setDate(new Date(date.getFullYear(), date.getMonth(), day))} type="button">{day < 1 ? new Date(date.getFullYear(), date.getMonth(), 0).getDate() + day : day > monthDays ? day - monthDays : day}</button>)}</div>
+      </section>
+    </div>
     {dialogEvent !== undefined && <CalendarEventDialog event={dialogEvent} onClose={() => setDialogEvent(undefined)} onSubmit={async (input) => { const result = dialogEvent ? await onUpdate(dialogEvent.id, input) : await onCreate(input); setSelectedId(result.id); setDialogEvent(undefined); }} />}
   </div>;
 }
@@ -168,18 +288,19 @@ function CalendarEventDialog({ event, onClose, onSubmit }: { event: CalendarEven
       setSaving(false);
     }
   };
-  return <div className="task-dialog-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}><section className="task-dialog panel" role="dialog" aria-modal="true" aria-labelledby="calendar-event-dialog-title"><div className="task-dialog-heading"><div><span className="eyebrow">AGENDA</span><h2 id="calendar-event-dialog-title">{event ? "Editar evento" : "Novo evento"}</h2></div><button onClick={onClose} disabled={saving} aria-label="Fechar formulário" type="button"><X size={18} /></button></div><form onSubmit={(formEvent) => void submit(formEvent)}><label>Título <span aria-hidden="true">*</span><input autoFocus maxLength={120} required value={title} onChange={(inputEvent) => setTitle(inputEvent.target.value)} placeholder="Ex.: Reunião do projeto" /></label><label>Categoria <span aria-hidden="true">*</span><input maxLength={60} required value={category} onChange={(inputEvent) => setCategory(inputEvent.target.value)} placeholder="Ex.: Trabalho" /></label><label>Descrição <small>(opcional)</small><textarea maxLength={1000} value={description} onChange={(inputEvent) => setDescription(inputEvent.target.value)} placeholder="Detalhes do evento" /></label><label>Início<input type="datetime-local" required value={startsAt} onChange={(inputEvent) => setStartsAt(inputEvent.target.value)} /></label><label>Término<input type="datetime-local" required value={endsAt} onChange={(inputEvent) => setEndsAt(inputEvent.target.value)} /></label><label>Lembrete<select value={reminder} onChange={(inputEvent) => setReminder(inputEvent.target.value)}><option value="none">Sem lembrete</option><option value="0">No horário</option><option value="15">15 min antes</option><option value="30">30 min antes</option><option value="60">1 hora antes</option><option value="1440">1 dia antes</option></select></label>{error && <p className="form-error" role="alert">{error}</p>}<div className="task-dialog-actions"><button className="secondary-action" disabled={saving} onClick={onClose} type="button">CANCELAR</button><button className="primary-action" disabled={saving} type="submit">{saving ? "SALVANDO…" : event ? "SALVAR ALTERAÇÕES" : "CRIAR EVENTO"}</button></div></form></section></div>;
+  return <div className="task-dialog-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}><section className="task-dialog panel" role="dialog" aria-modal="true" aria-labelledby="calendar-event-dialog-title"><div className="task-dialog-heading"><div><span className="eyebrow">AGENDA</span><h2 id="calendar-event-dialog-title">{event ? "Editar evento" : "Novo evento"}</h2></div><button onClick={onClose} disabled={saving} aria-label="Fechar formulário" type="button"><X size={18} /></button></div><form onSubmit={(formEvent) => void submit(formEvent)}><label>Título <span aria-hidden="true">*</span><input autoFocus maxLength={120} required value={title} onChange={(inputEvent) => setTitle(inputEvent.target.value)} placeholder="Ex.: Reunião do projeto" /></label><label>Categoria <span aria-hidden="true">*</span><input maxLength={60} required value={category} onChange={(inputEvent) => setCategory(inputEvent.target.value)} placeholder="Ex.: Trabalho" /></label><label>Descrição <small>(opcional)</small><textarea maxLength={1000} value={description} onChange={(inputEvent) => setDescription(inputEvent.target.value)} placeholder="Detalhes do evento" /></label><label>Início<input type="datetime-local" required value={startsAt} onChange={(inputEvent) => setStartsAt(inputEvent.target.value)} /></label><label>Término<input type="datetime-local" required value={endsAt} onChange={(inputEvent) => setEndsAt(inputEvent.target.value)} /></label><label>Lembrete<select value={reminder} onChange={(inputEvent) => setReminder(inputEvent.target.value)}><option value="none">Sem lembrete</option><option value="0">No horário</option><option value="15">15 min antes</option><option value="30">30 min antes</option><option value="60">1 hora antes</option><option value="1440">1 dia antes</option></select></label>{error && <p className="form-error" role="alert">{error}</p>}<div className="task-dialog-actions"><button className="secondary-action" disabled={saving} onClick={onClose} type="button">Cancelar</button><button className="primary-action" disabled={saving} type="submit">{saving ? "Salvando…" : event ? "SALVAR ALTERAÇÕES" : "CRIAR EVENTO"}</button></div></form></section></div>;
 }
 
 function NotificationsScreen({ notifications, onMarkAll, onMarkOne, onDelete }: { notifications: NotificationDto[]; onMarkAll: () => Promise<void>; onMarkOne: (id: string) => Promise<void>; onDelete: (id: string) => Promise<void> }) {
-  const [filter, setFilter] = useState<"Todas" | "Não lidas" | "Lidas" | "Urgentes">("Todas");
+  const [filter, setFilter] = useState<"Todas" | "Não Lidas" | "Lidas" | "Urgentes">("Todas");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<"recent" | "oldest">("recent");
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const unread = notifications.filter((item) => !item.isRead).length;
+  const urgentCount = notifications.filter((item) => item.severity === "error").length;
   const visible = notifications.filter((item) => {
-    const matchesFilter = filter === "Todas" || (filter === "Não lidas" ? !item.isRead : filter === "Lidas" ? item.isRead : item.severity === "error");
+    const matchesFilter = filter === "Todas" || (filter === "Não Lidas" ? !item.isRead : filter === "Lidas" ? item.isRead : item.severity === "error");
     return matchesFilter;
   }).sort((left, right) => {
     const compared = (left.createdAt ?? "").localeCompare(right.createdAt ?? "");
@@ -192,31 +313,79 @@ function NotificationsScreen({ notifications, onMarkAll, onMarkOne, onDelete }: 
     setActionError(null);
     try { await onDelete(id); setSelectedId(null); } catch { setActionError("Não foi possível excluir a notificação. Tente novamente."); } finally { setBusy(false); }
   };
-  return <div className="screen-content">
+  return <div className="screen-content notifications-page-screen">
     {actionError && <div className="load-error" role="alert">{actionError}</div>}
     <section className="notification-summary-grid">
-      <SummaryTile icon={<Bell />} title="TOTAL DE NOTIFICAÇÕES" value={notifications.length} tone="blue" sparkline={notificationTrend(notifications)} />
-      <SummaryTile icon={<Bell />} title="NÃO LIDAS" value={unread} tone="cyan" sparkline={notificationTrend(notifications.filter(({ isRead }) => !isRead))} />
-      <SummaryTile icon={<CircleCheck />} title="LIDAS" value={notifications.length - unread} tone="green" sparkline={notificationTrend(notifications.filter(({ isRead }) => isRead))} />
-      <SummaryTile icon={<Clock3 />} title="URGENTES" value={notifications.filter(({ severity }) => severity === "error").length} tone="red" sparkline={notificationTrend(notifications.filter(({ severity }) => severity === "error"))} />
+      <SummaryTile icon={<Bell />} title="Total de Notificações" value={notifications.length} tone="blue" sparkline={notificationTrend(notifications)} />
+      <SummaryTile icon={<span className="unread-tile-dot" />} title="Não Lidas" value={unread} tone="cyan" sparkline={notificationTrend(notifications.filter(({ isRead }) => !isRead))} />
+      <SummaryTile icon={<CircleCheck />} title="Lidas" value={notifications.length - unread} tone="green" sparkline={notificationTrend(notifications.filter(({ isRead }) => isRead))} />
+      <SummaryTile icon={<Clock3 />} title="Urgente" value={urgentCount} tone="purple" sparkline={notificationTrend(notifications.filter(({ severity }) => severity === "error"))} />
     </section>
-    <div className="notification-screen-layout"><section className="panel notification-screen-panel"><div className="notification-toolbar"><div className="screen-tabs">{(["Todas", "Não lidas", "Lidas", "Urgentes"] as const).map((item) => <button className={filter === item ? "selected" : ""} key={item} onClick={() => setFilter(item)} type="button">{item}<small>{item === "Todas" ? notifications.length : item === "Lidas" ? notifications.length - unread : item === "Urgentes" ? notifications.filter((notification) => notification.severity === "error").length : unread}</small></button>)}</div><div className="notification-list-controls"><label className="notification-sort">{notifications.length} notificações<select value={sortOrder} onChange={(event) => setSortOrder(event.target.value as "recent" | "oldest")}><option value="recent">Mais recentes</option><option value="oldest">Mais antigas</option></select></label><button className="mark-read" disabled={!unread || busy} onClick={() => void markRead()} type="button"><CheckCheck size={14} /> Marcar todas como lidas</button></div></div>
-      {visible.length ? <div className="full-notification-list">{visible.map((item) => <NotificationRow item={item} key={item.id} selected={selected?.id === item.id} onSelect={() => setSelectedId(item.id)} />)}</div> : <div className="screen-empty"><Bell size={22} /><strong>Nenhuma notificação {filter === "Todas" ? "por enquanto" : filter.toLocaleLowerCase("pt-BR")}</strong><span>Novos avisos aparecerão aqui.</span></div>}
-    </section>
-    <aside className="panel notification-detail-panel"><div className="panel-heading"><h2>DETALHES DA NOTIFICAÇÃO</h2><button aria-label="Limpar seleção" onClick={() => setSelectedId(null)} type="button">×</button></div>{selected ? <NotificationDetails item={selected} busy={busy} onMarkRead={() => void markRead(selected.id)} onDelete={() => { if (window.confirm("Excluir esta notificação?")) void deleteOne(selected.id); }} /> : <div className="screen-empty"><Bell size={22} /><strong>Selecione uma notificação</strong><span>Os detalhes aparecerão aqui.</span></div>}</aside></div>
+    <div className="notification-screen-layout">
+      <section className="panel notification-screen-panel">
+        <div className="notification-toolbar">
+          <div className="notification-filter-pills">
+            {(["Todas", "Não Lidas", "Lidas", "Urgentes"] as const).map((item) => {
+              const count = item === "Todas" ? notifications.length : item === "Lidas" ? notifications.length - unread : item === "Urgentes" ? urgentCount : unread;
+              return <button className={filter === item ? "selected" : ""} key={item} onClick={() => setFilter(item)} type="button">{item} ({count})</button>;
+            })}
+          </div>
+          <div className="notification-list-controls">
+            <select aria-label="Ordenar notificações" className="notification-sort-select" value={sortOrder} onChange={(event) => setSortOrder(event.target.value as "recent" | "oldest")}>
+              <option value="recent">Mais recentes</option>
+              <option value="oldest">Mais antigas</option>
+            </select>
+            <button className="mark-read" disabled={!unread || busy} onClick={() => void markRead()} type="button"><CheckCheck size={14} /> Marcar todas</button>
+          </div>
+        </div>
+        {visible.length ? <div className="full-notification-list">{visible.map((item) => <NotificationRow item={item} key={item.id} selected={selected?.id === item.id} onSelect={() => setSelectedId(item.id)} />)}</div> : <div className="screen-empty"><Bell size={22} /><strong>Nenhuma notificação {filter === "Todas" ? "por enquanto" : filter.toLocaleLowerCase("pt-BR")}</strong><span>Novos avisos aparecerão aqui.</span></div>}
+      </section>
+      <aside className="panel notification-detail-panel">
+        <div className="panel-heading"><h2>Detalhes da Notificação</h2><button aria-label="Limpar seleção" onClick={() => setSelectedId(null)} type="button"><X size={16} /></button></div>
+        {selected ? <NotificationDetails item={selected} busy={busy} onMarkRead={() => void markRead(selected.id)} onDelete={() => { if (window.confirm("Excluir esta notificação?")) void deleteOne(selected.id); }} /> : <div className="screen-empty"><Bell size={22} /><strong>Selecione uma notificação</strong><span>Os detalhes aparecerão aqui.</span></div>}
+      </aside>
+    </div>
   </div>;
 }
 
 function NotificationRow({ item, selected, onSelect }: { item: NotificationDto; selected: boolean; onSelect: () => void }) {
-  const label = item.severity === "error" ? "Urgente" : item.severity === "warning" ? "Atenção" : item.severity === "success" ? "Concluído" : "Atualização";
-  const time = item.createdAt ? new Date(item.createdAt.includes("T") ? item.createdAt : `${item.createdAt.replace(" ", "T")}Z`).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "Data indisponível";
-  return <button aria-pressed={selected} className={`full-notification ${item.isRead ? "read" : "unread"} ${selected ? "selected" : ""}`} onClick={onSelect} type="button"><span className={`notification-symbol severity-${item.severity}`}>{item.severity === "success" ? <Check size={19} /> : item.severity === "error" ? <span>!</span> : item.severity === "warning" ? <Clock3 size={18} /> : <Bell size={18} />}</span><span className="full-notification-copy"><span><strong>{item.title}</strong><span className={`notification-tag severity-${item.severity}`}>{label}</span></span><span className="notification-message">{item.message}</span><small>{time}</small></span>{!item.isRead && <i className="unread-indicator" aria-label="Não lida" />}</button>;
+  const visual = notificationVisual(item);
+  const time = formatRelativeTime(item.createdAt, true) || "—";
+  return (
+    <button aria-pressed={selected} className={`full-notification ${item.isRead ? "read" : "unread"} ${selected ? "selected" : ""}`} onClick={onSelect} type="button">
+      <span className={`notification-symbol tone-${visual.tone}`}>{visual.icon}</span>
+      <span className="full-notification-copy">
+        <strong>{item.title}</strong>
+        <span className="notification-message">{item.message}</span>
+      </span>
+      <span className={`notification-tag tone-${visual.tone}`}>{visual.label}</span>
+      <time className="notification-time">{time}</time>
+      <i className={`unread-indicator ${item.isRead ? "is-read" : ""}`} aria-label={item.isRead ? "Lida" : "Não lida"} />
+    </button>
+  );
 }
 
 function NotificationDetails({ item, busy, onMarkRead, onDelete }: { item: NotificationDto; busy: boolean; onMarkRead: () => void; onDelete: () => void }) {
   const createdAt = item.createdAt ? new Date(item.createdAt.includes("T") ? item.createdAt : `${item.createdAt.replace(" ", "T")}Z`) : null;
-  const label = item.severity === "error" ? "Urgente" : item.severity === "warning" ? "Atenção" : item.severity === "success" ? "Concluída" : "Informação";
-  return <><div className={`notification-detail-icon severity-${item.severity}`}>{item.severity === "error" ? "!" : item.severity === "success" ? <Check size={22} /> : item.severity === "warning" ? <Clock3 size={22} /> : <Bell size={22} />}</div><h3>{item.title}</h3><span className={`notification-tag severity-${item.severity}`}>{label}</span><p className="notification-detail-message">{item.message}</p><div className="notification-detail-meta"><span><CalendarDays size={15} />{createdAt && !Number.isNaN(createdAt.getTime()) ? createdAt.toLocaleString("pt-BR", { dateStyle: "long", timeStyle: "short" }) : "Data indisponível"}</span><span><Tag size={15} />Categoria: {item.category}</span></div><div className="notification-detail-actions"><button className="secondary-action" disabled={busy || item.isRead} onClick={onMarkRead} type="button"><Check size={15} /> {item.isRead ? "Já lida" : "Marcar como lida"}</button><button className="danger-action" disabled={busy} onClick={() => void onDelete()} type="button"><Trash2 size={15} /> Excluir</button></div></>;
+  const visual = notificationVisual(item);
+  return <>
+    <div className="notification-detail-header">
+      <div className={`notification-detail-icon tone-${visual.tone}`}>{visual.icon}</div>
+      <div className="notification-detail-heading">
+        <h3>{item.title}</h3>
+        <span className={`notification-tag tone-${visual.tone}`}>{visual.label}</span>
+      </div>
+    </div>
+    <p className="notification-detail-message">{item.message}</p>
+    <div className="notification-detail-meta">
+      <span><CalendarDays size={15} />Data: {createdAt && !Number.isNaN(createdAt.getTime()) ? createdAt.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "Data indisponível"}</span>
+      <span><Tag size={15} />Categoria: {item.category}</span>
+    </div>
+    <div className="notification-detail-actions">
+      <button className="secondary-action" disabled={busy || item.isRead} onClick={onMarkRead} type="button"><Check size={15} /> {item.isRead ? "Já lida" : "Marcar como lida"}</button>
+      <button className="danger-action" disabled={busy} onClick={() => void onDelete()} type="button"><Trash2 size={15} /> Excluir</button>
+    </div>
+  </>;
 }
 
 function ReportsScreen({ data }: { data: DashboardDto }) {
@@ -236,17 +405,66 @@ function ReportsScreen({ data }: { data: DashboardDto }) {
   const activity = [...data.notifications]
     .filter((item) => !item.createdAt || new Date(item.createdAt).getTime() >= cutoff)
     .sort((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? "")).slice(0, 4);
-  return <div className="screen-content">
-    <div className="report-toolbar"><div className="report-tabs screen-tabs">{(["Produtividade", "Tarefas", "Agenda", "Tempo"] as const).map((item) => <button className={tab === item ? "selected" : ""} key={item} onClick={() => setTab(item)} type="button">{item}</button>)}</div><select aria-label="Período do relatório" value={period} onChange={(event) => setPeriod(event.target.value as "7" | "30" | "all")}><option value="30">Últimos 30 dias</option><option value="7">Últimos 7 dias</option><option value="all">Todo o período</option></select></div>
-    {tab !== "Tempo" && <section className="report-summary-grid"><SummaryTile icon={<CircleCheck />} title="TAXA DE CONCLUSÃO" value={`${data.completionRate.toFixed(0)}%`} tone="green" /><SummaryTile icon={<ListTodo />} title="TAREFAS CONCLUÍDAS" value={data.completedTasks} tone="blue" /><SummaryTile icon={tab === "Agenda" ? <CalendarDays /> : <Clock3 />} title={tab === "Agenda" ? "EVENTOS AGENDADOS" : "TEMPO FOCADO"} value={tab === "Agenda" ? data.events.length : "—"} tone="cyan" /></section>}
+  const tabIcons = { Produtividade: TrendingUp, Tarefas: ListTodo, Agenda: CalendarDays, Tempo: Clock3 };
+
+  return <div className="screen-content reports-page-screen">
+    <div className="report-toolbar">
+      <div className="report-tabs screen-tabs">
+        {(["Produtividade", "Tarefas", "Agenda", "Tempo"] as const).map((item) => {
+          const Icon = tabIcons[item];
+          return <button className={tab === item ? "selected" : ""} key={item} onClick={() => setTab(item)} type="button"><Icon size={14} />{item}</button>;
+        })}
+      </div>
+      <select aria-label="Período do relatório" value={period} onChange={(event) => setPeriod(event.target.value as "7" | "30" | "all")}>
+        <option value="30">Últimos 30 dias</option>
+        <option value="7">Últimos 7 dias</option>
+        <option value="all">Todo o período</option>
+      </select>
+    </div>
+    {tab !== "Tempo" && (
+      <section className="report-summary-grid">
+        <SummaryTile icon={<CircleCheck />} title="Taxa de Conclusão" value={`${data.completionRate.toFixed(0)}%`} tone="green" />
+        <SummaryTile icon={<ListTodo />} title="Tarefas Realizadas" value={data.completedTasks} tone="blue" />
+        <SummaryTile icon={tab === "Agenda" ? <CalendarDays /> : <Clock3 />} title={tab === "Agenda" ? "Eventos Agendados" : "Tempo Focado"} value={tab === "Agenda" ? data.events.length : "—"} tone="cyan" />
+      </section>
+    )}
     {tab === "Produtividade" && <div className="report-grid reference-report-grid">
-      <section className="panel report-panel report-trend-panel"><div className="panel-heading"><h2>PRODUTIVIDADE AO LONGO DO TEMPO</h2>{!history.length && <span className="muted-copy">Sem histórico</span>}</div><HistoryTrendChart points={history} /><div className="report-history-note"><Database size={14} /> {history.length ? "Distribuição real das atualizações registradas por dia." : "Tendências serão exibidas quando o histórico de tarefas estiver disponível."}</div></section>
-      <section className="panel report-panel category-donut-panel"><div className="panel-heading"><h2>DISTRIBUIÇÃO POR CATEGORIA</h2></div>{categories.length ? <><div className="report-donut" style={{ background: categoryGradient }}><div><strong>{total}</strong><span>Total</span></div></div><ul className="category-legend">{categories.map((category, index) => <li key={category.name}><i style={{ background: category.color || ["#078ef4", "#00d3b7", "#8c64ff", "#f6bd49"][index % 4] }} /><span>{category.name}</span><strong>{total ? Math.round(category.count / total * 100) : 0}%</strong></li>)}</ul></> : <div className="screen-empty compact"><FileBarChart2 size={21} /><strong>Ainda não há categorias</strong><span>As categorias das tarefas aparecerão aqui.</span></div>}</section>
+      <section className="panel report-panel report-trend-panel">
+        <div className="panel-heading"><h2>Produtividade ao Longo do Tempo</h2>{!history.length && <span className="muted-copy">Sem histórico</span>}</div>
+        <HistoryTrendChart points={history} />
+        <div className="report-history-note"><Database size={14} /> {history.length ? "Distribuição real das atualizações registradas por dia." : "Tendências serão exibidas quando o histórico de tarefas estiver disponível."}</div>
+      </section>
+      <section className="panel report-panel category-donut-panel">
+        <div className="panel-heading"><h2>Distribuição por Categoria</h2></div>
+        {categories.length ? (
+          <div className="report-category-body">
+            <div className="report-donut" style={{ background: categoryGradient }}><div><strong>{total}</strong><span>Total</span></div></div>
+            <ul className="category-legend">{categories.map((category, index) => <li key={category.name}><i style={{ background: category.color || ["#078ef4", "#00d3b7", "#8c64ff", "#f6bd49"][index % 4] }} /><span>{category.name}</span><strong>{total ? Math.round(category.count / total * 100) : 0}%</strong></li>)}</ul>
+          </div>
+        ) : <div className="screen-empty compact"><FileBarChart2 size={21} /><strong>Ainda não há categorias</strong><span>As categorias das tarefas aparecerão aqui.</span></div>}
+      </section>
     </div>}
     {tab === "Tarefas" && <TaskReportPanel data={data} />}
     {tab === "Agenda" && <EventReportPanel events={data.events} />}
     {tab === "Tempo" && <section className="panel report-no-time"><Clock3 size={24} /><h2>SEM REGISTROS DE TEMPO</h2><p>O acompanhamento de tempo focado ainda não está disponível. Não há horas estimadas ou inventadas neste relatório.</p></section>}
-    {tab === "Produtividade" && <section className="panel report-activity-panel"><div className="panel-heading"><h2>ATIVIDADES RECENTES</h2><Link href="/notificacoes">Ver notificações <ChevronRight size={14} /></Link></div>{activity.length ? <div className="report-activity-list">{activity.map((item) => <div className="report-activity-row" key={item.id}><i className={`severity-${item.severity}`} />{item.severity === "success" ? <CircleCheck size={16} /> : item.severity === "warning" || item.severity === "error" ? <Clock3 size={16} /> : <Bell size={16} />}<span><strong>{item.title}</strong><small>{item.message}</small></span><time>{item.createdAt ? new Date(item.createdAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : ""}</time></div>)}</div> : <div className="screen-empty compact"><strong>Sem atividade recente</strong><span>As notificações reais aparecerão aqui.</span></div>}</section>}
+    {tab === "Produtividade" && (
+      <section className="panel report-activity-panel">
+        <div className="panel-heading"><h2>Atividades Recentes</h2><Link className="panel-link" href="/notificacoes">Ver notificações <ArrowRight size={13} /></Link></div>
+        {activity.length ? (
+          <div className="report-activity-list">
+            {activity.map((item) => (
+              <div className="report-activity-row" key={item.id}>
+                <span className={`activity-icon severity-${item.severity}`}>
+                  {item.severity === "success" ? <CircleCheck size={16} /> : item.category === "Agenda" ? <CalendarDays size={16} /> : item.severity === "warning" || item.severity === "error" ? <Clock3 size={16} /> : <Bell size={16} />}
+                </span>
+                <span><strong>{item.title}</strong><small>{item.message}</small></span>
+                <time>{formatRelativeTime(item.createdAt)}</time>
+              </div>
+            ))}
+          </div>
+        ) : <div className="screen-empty compact"><strong>Sem atividade recente</strong><span>As notificações reais aparecerão aqui.</span></div>}
+      </section>
+    )}
   </div>;
 }
 
@@ -257,25 +475,55 @@ function TaskReportPanel({ data }: { data: DashboardDto }) {
     ["Concluídas", data.completedTasks, "#00d7a5"],
     ["Atrasadas", data.overdueTasks, "#ff465a"],
   ] as const;
-  return <section className="panel report-status-panel"><div className="panel-heading"><h2>STATUS DAS TAREFAS</h2><span>{data.totalTasks} tarefas</span></div>{totals.map(([label, count, color]) => <div className="report-status-row" key={label}><span><i style={{ background: color }} />{label}</span><div className="report-track"><i style={{ width: `${data.totalTasks ? count / data.totalTasks * 100 : 0}%`, background: color }} /></div><strong>{count}</strong></div>)}<Link className="panel-footer-link" href="/tarefas">ABRIR TAREFAS <ChevronRight size={14} /></Link></section>;
+  return <section className="panel report-status-panel"><div className="panel-heading"><h2>STATUS DAS TAREFAS</h2><span>{data.totalTasks} tarefas</span></div>{totals.map(([label, count, color]) => <div className="report-status-row" key={label}><span><i style={{ background: color }} />{label}</span><div className="report-track"><i style={{ width: `${data.totalTasks ? count / data.totalTasks * 100 : 0}%`, background: color }} /></div><strong>{count}</strong></div>)}<Link className="panel-footer-link" href="/tarefas">Abrir Tarefas <ArrowRight size={13} /></Link></section>;
 }
 
 function EventReportPanel({ events }: { events: CalendarEventDto[] }) {
   const sorted = [...events].sort((left, right) => left.startsAt.localeCompare(right.startsAt));
-  return <section className="panel report-status-panel"><div className="panel-heading"><h2>EVENTOS NA AGENDA</h2><span>{events.length} eventos</span></div>{sorted.slice(0, 8).map((event) => <div className="report-event-row" key={event.id}><CalendarDays size={16} /><span><strong>{event.title}</strong><small>{event.category}</small></span><time>{new Date(event.startsAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</time></div>)}{!events.length && <div className="screen-empty compact"><strong>Nenhum evento registrado</strong><span>Crie eventos pela Agenda para gerar este relatório.</span></div>}<Link className="panel-footer-link" href="/agenda">ABRIR AGENDA <ChevronRight size={14} /></Link></section>;
+  return <section className="panel report-status-panel"><div className="panel-heading"><h2>EVENTOS NA AGENDA</h2><span>{events.length} eventos</span></div>{sorted.slice(0, 8).map((event) => <div className="report-event-row" key={event.id}><CalendarDays size={16} /><span><strong>{event.title}</strong><small>{event.category}</small></span><time>{new Date(event.startsAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</time></div>)}{!events.length && <div className="screen-empty compact"><strong>Nenhum evento registrado</strong><span>Crie eventos pela Agenda para gerar este relatório.</span></div>}<Link className="panel-footer-link" href="/agenda">Abrir Agenda <ArrowRight size={13} /></Link></section>;
 }
 
 function HistoryTrendChart({ points }: { points: DashboardDto["history"] }) {
   if (!points.length) return <div className="screen-empty compact"><FileBarChart2 size={20} /><strong>Sem histórico de produtividade</strong><span>As alterações reais aparecerão aqui.</span></div>;
   const visible = points.slice(-7);
-  const xAt = (index: number) => visible.length < 2 ? 45 : 45 + index * 365 / (visible.length - 1);
+  const xAt = (index: number) => visible.length < 2 ? 52 : 52 + index * (574 / (visible.length - 1));
   const ratioAt = (value: number, point: DashboardDto["history"][number]) => {
     const dailyTotal = point.completed + point.inProgress + point.overdue;
     return dailyTotal ? value / dailyTotal : 0;
   };
-  const yAt = (value: number, point: DashboardDto["history"][number]) => 186 - ratioAt(value, point) * 165;
-  const series = (key: "completed" | "inProgress" | "overdue") => visible.map((point, index) => `${xAt(index)},${yAt(point[key], point)}`).join(" ");
-  return <svg className="report-history-chart" viewBox="0 0 430 220" role="img" aria-label="Proporção de tarefas concluídas nas atualizações registradas por dia"><g>{[21, 62, 103, 144, 186].map((y) => <line key={y} x1="45" x2="410" y1={y} y2={y} />)}</g>{["100%", "75%", "50%", "25%", "0%"].map((label, index) => <text className="axis-label" key={label} x="39" y={24 + index * 41}>{label}</text>)}<polyline className="history-completed" points={series("completed")} />{visible.map((point, index) => <text key={point.date} x={xAt(index)} y="208">{point.date.slice(5).replace("-", "/")}</text>)}</svg>;
+  const yAt = (value: number, point: DashboardDto["history"][number]) => 188 - ratioAt(value, point) * 162;
+  const line = visible.map((point, index) => `${xAt(index)},${yAt(point.completed, point)}`).join(" ");
+  const area = `${xAt(0)},188 ${line} ${xAt(visible.length - 1)},188`;
+  const lastIndex = visible.length - 1;
+  const lastPoint = visible[lastIndex];
+  const lastPercent = Math.round(ratioAt(lastPoint.completed, lastPoint) * 100);
+  const lastX = xAt(lastIndex);
+  const lastY = yAt(lastPoint.completed, lastPoint);
+
+  return (
+    <svg className="report-history-chart" viewBox="0 0 650 222" role="img" aria-label="Proporção de tarefas concluídas nas atualizações registradas por dia">
+      <defs>
+        <linearGradient id="report-area-fill" x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0%" stopColor="#00e5d1" stopOpacity="0.28" />
+          <stop offset="100%" stopColor="#00e5d1" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <g>{[26, 66, 107, 147, 188].map((y) => <line key={y} x1="52" x2="626" y1={y} y2={y} />)}</g>
+      {["100%", "75%", "50%", "25%", "0%"].map((label, index) => <text className="axis-label" key={label} x="44" y={30 + index * 40.5}>{label}</text>)}
+      <polygon points={area} fill="url(#report-area-fill)" />
+      <polyline className="history-completed" points={line} />
+      {visible.map((point, index) => (
+        <g key={point.date}>
+          <circle cx={xAt(index)} cy={yAt(point.completed, point)} r="3.8" className="report-chart-dot" />
+          <text x={xAt(index)} y="212">{formatDayMonth(point.date)}</text>
+        </g>
+      ))}
+      <g className="report-callout" transform={`translate(${Math.min(586, lastX - 20)}, ${Math.max(4, lastY - 26)})`}>
+        <rect x="0" y="0" width="42" height="20" rx="5" />
+        <text x="21" y="14">{lastPercent}%</text>
+      </g>
+    </svg>
+  );
 }
 
 type SettingsTab = "Geral" | "Notificações" | "Aparência" | "Privacidade" | "Backup";
@@ -312,22 +560,57 @@ function SettingsScreen({ health }: { health: DashboardDto["systemHealth"] }) {
     return () => media.removeEventListener("change", updateTheme);
   }, [preferences.accent, preferences.iconStyle, preferences.theme]);
   const toggle = (key: "launchAtLogin" | "minimizeToTray" | "reminders") => setPreferences((current) => ({ ...current, [key]: !current[key] }));
+  const tabIcons = { Geral: Settings, Notificações: Bell, Aparência: Palette, Privacidade: Shield, Backup: HardDrive };
+
   return <div className="screen-content settings-screen">
-    <nav className="settings-tabs panel" aria-label="Seções das configurações">{(["Geral", "Notificações", "Aparência", "Privacidade", "Backup"] as const).map((item) => <button aria-current={tab === item ? "page" : undefined} className={tab === item ? "selected" : ""} key={item} onClick={() => setTab(item)} type="button">{item}</button>)}</nav>
+    <nav className="settings-tabs panel" aria-label="Seções das configurações">
+      {(["Geral", "Notificações", "Aparência", "Privacidade", "Backup"] as const).map((item) => {
+        const Icon = tabIcons[item];
+        return <button aria-current={tab === item ? "page" : undefined} className={tab === item ? "selected" : ""} key={item} onClick={() => setTab(item)} type="button"><Icon size={14} />{item}</button>;
+      })}
+    </nav>
     {tab === "Geral" && <div className="settings-grid">
       <div className="settings-column">
-        <section className="panel settings-panel"><div className="panel-heading"><h2>PREFERÊNCIAS GERAIS</h2></div><SettingToggle icon={<Sun size={17} />} title="Iniciar com o sistema" description="Integração de inicialização automática ainda não está disponível." checked={preferences.launchAtLogin} disabled onChange={() => toggle("launchAtLogin")} /><SettingToggle icon={<Moon size={17} />} title="Minimizar para a bandeja" description="Integração com a bandeja ainda não está disponível." checked={preferences.minimizeToTray} disabled onChange={() => toggle("minimizeToTray")} /><label className="setting-select">Idioma da interface<select value="Português (Brasil)" onChange={() => undefined} disabled><option>Português (Brasil)</option></select></label><label className="setting-select">Fuso horário<select value="(UTC-03:00) Brasília" onChange={() => undefined} disabled><option>(UTC-03:00) Brasília</option></select></label><label className="setting-select">Formato de data<select value="DD/MM/AAAA" onChange={() => undefined} disabled><option>DD/MM/AAAA</option></select></label></section>
-        <section className="panel settings-panel shortcuts-panel"><div className="panel-heading"><h2>ATALHOS</h2></div><Shortcut icon={<HomeIcon />} title="Abrir Dashboard" keys="Ctrl + 1" href="/" /><Shortcut icon={<CalendarDays size={16} />} title="Abrir Agenda" keys="Ctrl + 2" href="/agenda" /><Shortcut icon={<ListTodo size={16} />} title="Abrir Tarefas" keys="Ctrl + 3" href="/tarefas" /></section>
+        <section className="panel settings-panel">
+          <div className="panel-heading"><h2>Preferências Gerais</h2></div>
+          <SettingToggle icon={<Sun size={16} />} title="Iniciar com o sistema" description="Integração de inicialização automática ainda não está disponível." checked={preferences.launchAtLogin} disabled onChange={() => toggle("launchAtLogin")} />
+          <SettingToggle icon={<Moon size={16} />} title="Minimizar para a bandeja" description="Integração com a bandeja ainda não está disponível." checked={preferences.minimizeToTray} disabled onChange={() => toggle("minimizeToTray")} />
+          <label className="setting-select"><span><Globe size={15} />Idioma da interface</span><select value="Português (Brasil)" onChange={() => undefined} disabled><option>Português (Brasil)</option></select></label>
+          <label className="setting-select"><span><Clock3 size={15} />Fuso horário</span><select value="(UTC-03:00) Brasília" onChange={() => undefined} disabled><option>(UTC-03:00) Brasília</option></select></label>
+          <label className="setting-select"><span><CalendarDays size={15} />Formato de data</span><select value="DD/MM/AAAA" onChange={() => undefined} disabled><option>DD/MM/AAAA</option></select></label>
+        </section>
+        <section className="panel settings-panel shortcuts-panel">
+          <div className="panel-heading"><h2>Atalhos</h2></div>
+          <Shortcut icon={<HomeIcon />} title="Abrir Dashboard" keys="Ctrl + 1" href="/" />
+          <Shortcut icon={<CalendarDays size={16} />} title="Abrir Agenda" keys="Ctrl + 2" href="/agenda" />
+          <Shortcut icon={<ListTodo size={16} />} title="Abrir Tarefas" keys="Ctrl + 3" href="/tarefas" />
+        </section>
       </div>
       <div className="settings-column">
-        <section className="panel settings-panel appearance-panel"><div className="panel-heading"><h2>TEMA E APARÊNCIA</h2></div><div className="appearance-row"><span>Tema</span><div className="choice-group">{(["Claro", "Escuro", "Automático"] as const).map((theme) => <button className={preferences.theme === theme ? "chosen" : ""} key={theme} onClick={() => setPreferences((current) => ({ ...current, theme }))} type="button">{theme}</button>)}</div></div><div className="appearance-row"><span>Cor principal</span><div className="color-choices">{accentColors.map((color) => <button aria-label={`Selecionar cor ${color}`} aria-pressed={preferences.accent === color} className={preferences.accent === color ? "chosen" : ""} key={color} onClick={() => setPreferences((current) => ({ ...current, accent: color }))} style={{ "--swatch": color } as React.CSSProperties} type="button" />)}</div></div><div className="appearance-row"><span>Ícones</span><div className="choice-group">{(["Modernos", "Clássicos"] as const).map((iconStyle) => <button className={preferences.iconStyle === iconStyle ? "chosen" : ""} key={iconStyle} onClick={() => setPreferences((current) => ({ ...current, iconStyle }))} type="button">{iconStyle}</button>)}</div></div></section>
-        <section className="panel about-panel"><div className="panel-heading"><h2>SOBRE O TETELOSO</h2></div><div className="about-content"><img className="about-mascot" src="/assets/brand/brand-mascot-genie.svg" alt="Mascote teteloso" /><div><strong>Teteloso v{health.appVersion}</strong><small>Organize sua vida, seja mais produtivo!</small></div></div><div className="about-links"><a href="https://github.com/V1n1c1u0s/Teteloso#readme" target="_blank" rel="noreferrer">Documentação</a><a href="https://github.com/V1n1c1u0s/Teteloso" target="_blank" rel="noreferrer">GitHub</a></div><button className="secondary-action about-update-button" disabled title="Verificação de atualizações ainda não está disponível nesta versão.">VERIFICAR ATUALIZAÇÕES</button></section>
+        <section className="panel settings-panel appearance-panel">
+          <div className="panel-heading"><h2>Tema e Aparência</h2></div>
+          <div className="appearance-row"><span>Tema</span><div className="choice-group">{(["Claro", "Escuro", "Automático"] as const).map((theme) => <button className={preferences.theme === theme ? "chosen" : ""} key={theme} onClick={() => setPreferences((current) => ({ ...current, theme }))} type="button">{theme}</button>)}</div></div>
+          <div className="appearance-row"><span>Cor Principal</span><div className="color-choices">{accentColors.map((color) => <button aria-label={`Selecionar cor ${color}`} aria-pressed={preferences.accent === color} className={preferences.accent === color ? "chosen" : ""} key={color} onClick={() => setPreferences((current) => ({ ...current, accent: color }))} style={{ "--swatch": color } as React.CSSProperties} type="button" />)}</div></div>
+          <div className="appearance-row"><span>Ícones</span><div className="choice-group">{(["Modernos", "Clássicos"] as const).map((iconStyle) => <button className={preferences.iconStyle === iconStyle ? "chosen" : ""} key={iconStyle} onClick={() => setPreferences((current) => ({ ...current, iconStyle }))} type="button">{iconStyle}</button>)}</div></div>
+        </section>
+        <section className="panel settings-panel about-panel">
+          <div className="panel-heading"><h2>Sobre o Teteloso</h2></div>
+          <div className="about-content">
+            <img className="about-mascot" src="/assets/brand/brand-mascot-genie.svg" alt="Mascote teteloso" />
+            <div><strong>Teteloso v{health.appVersion}</strong><small>Organize sua vida, seja mais produtivo!</small></div>
+          </div>
+          <div className="about-links">
+            <a href="https://github.com/V1n1c1u0s/Teteloso#readme" target="_blank" rel="noreferrer"><BookOpen size={14} /> Documentação</a>
+            <a href="https://github.com/V1n1c1u0s/Teteloso" target="_blank" rel="noreferrer"><Code2 size={14} /> GitHub</a>
+          </div>
+          <button className="secondary-action about-update-button" disabled title="Verificação de atualizações ainda não está disponível nesta versão.">Verificar Atualizações</button>
+        </section>
       </div>
     </div>}
-    {tab === "Notificações" && <section className="panel settings-panel"><div className="panel-heading"><h2>PREFERÊNCIAS DE NOTIFICAÇÃO</h2></div><SettingToggle icon={<Bell size={17} />} title="Lembretes de tarefas" description="Lembretes nativos ainda não estão conectados." checked={preferences.reminders} disabled onChange={() => toggle("reminders")} /></section>}
-    {tab === "Aparência" && <section className="panel settings-panel"><div className="panel-heading"><h2>TEMA E APARÊNCIA</h2></div><p className="settings-footnote">As opções selecionadas ficam salvas neste dispositivo.</p><div className="appearance-row"><span>Tema</span><div className="choice-group">{(["Claro", "Escuro", "Automático"] as const).map((theme) => <button className={preferences.theme === theme ? "chosen" : ""} key={theme} onClick={() => setPreferences((current) => ({ ...current, theme }))} type="button">{theme}</button>)}</div></div><div className="appearance-row"><span>Cor principal</span><div className="color-choices">{accentColors.map((color) => <button aria-label={`Selecionar cor ${color}`} aria-pressed={preferences.accent === color} className={preferences.accent === color ? "chosen" : ""} key={color} onClick={() => setPreferences((current) => ({ ...current, accent: color }))} style={{ "--swatch": color } as React.CSSProperties} type="button" />)}</div></div></section>}
-    {tab === "Privacidade" && <section className="panel settings-panel"><div className="panel-heading"><h2>PRIVACIDADE</h2></div><p className="settings-footnote">Seus dados de tarefas permanecem no dispositivo e são armazenados no banco de dados local criptografado.</p><div className="about-health"><span>Banco de dados</span><strong className={health.databaseStatus === "available" ? "positive" : "negative"}>{health.databaseStatus === "available" ? "DISPONÍVEL" : "INDISPONÍVEL"}</strong></div></section>}
-    {tab === "Backup" && <section className="panel settings-panel"><div className="panel-heading"><h2>BACKUP LOCAL</h2></div><div className="about-health"><span>Último backup</span><strong>{health.lastBackup ?? "Sem registro"}</strong></div><p className="settings-footnote">Os backups são gerenciados pelo aplicativo desktop.</p></section>}
+    {tab === "Notificações" && <section className="panel settings-panel"><div className="panel-heading"><h2>Preferências de Notificação</h2></div><SettingToggle icon={<Bell size={17} />} title="Lembretes de tarefas" description="Lembretes nativos ainda não estão conectados." checked={preferences.reminders} disabled onChange={() => toggle("reminders")} /></section>}
+    {tab === "Aparência" && <section className="panel settings-panel"><div className="panel-heading"><h2>Tema e Aparência</h2></div><p className="settings-footnote">As opções selecionadas ficam salvas neste dispositivo.</p><div className="appearance-row"><span>Tema</span><div className="choice-group">{(["Claro", "Escuro", "Automático"] as const).map((theme) => <button className={preferences.theme === theme ? "chosen" : ""} key={theme} onClick={() => setPreferences((current) => ({ ...current, theme }))} type="button">{theme}</button>)}</div></div><div className="appearance-row"><span>Cor Principal</span><div className="color-choices">{accentColors.map((color) => <button aria-label={`Selecionar cor ${color}`} aria-pressed={preferences.accent === color} className={preferences.accent === color ? "chosen" : ""} key={color} onClick={() => setPreferences((current) => ({ ...current, accent: color }))} style={{ "--swatch": color } as React.CSSProperties} type="button" />)}</div></div></section>}
+    {tab === "Privacidade" && <section className="panel settings-panel"><div className="panel-heading"><h2>Privacidade</h2></div><p className="settings-footnote">Seus dados de tarefas permanecem no dispositivo e são armazenados no banco de dados local criptografado.</p><div className="about-health"><span>Banco de dados</span><strong className={health.databaseStatus === "available" ? "positive" : "negative"}>{health.databaseStatus === "available" ? "DISPONÍVEL" : "INDISPONÍVEL"}</strong></div></section>}
+    {tab === "Backup" && <section className="panel settings-panel"><div className="panel-heading"><h2>Backup Local</h2></div><div className="about-health"><span>Último backup</span><strong>{health.lastBackup ?? "Sem registro"}</strong></div><p className="settings-footnote">Os backups são gerenciados pelo aplicativo desktop.</p></section>}
   </div>;
 }
 
@@ -342,24 +625,55 @@ function Shortcut({ icon, title, keys, href }: { icon: React.ReactNode; title: s
 }
 
 function SummaryTile({ icon, title, value, tone, sparkline }: { icon: React.ReactNode; title: string; value: string | number; tone: string; sparkline?: number[] }) {
-  const maximum = Math.max(1, ...(sparkline ?? []));
-  const line = sparkline?.map((point, index) => `${index * (100 / Math.max(1, sparkline.length - 1))},${30 - point / maximum * 25}`).join(" ") ?? "";
-  return <article className={`summary-tile panel tone-${tone}`}><span className="summary-tile-icon">{icon}</span><div><small>{title}</small><strong>{value}</strong></div>{sparkline?.some((point) => point > 0) && <svg className="summary-sparkline" viewBox="0 0 100 32" aria-hidden="true"><polyline points={line} /></svg>}</article>;
+  const hasSparkline = Boolean(sparkline && sparkline.length >= 2);
+  const series = sparkline ?? [];
+  const maximum = Math.max(1, ...series);
+  const coords = series.map((point, index) => `${(index * (120 / Math.max(1, series.length - 1))).toFixed(1)},${(30 - (point / maximum) * 23).toFixed(1)}`);
+  const line = coords.join(" ");
+  const area = hasSparkline ? `0,34 ${line} 120,34` : "";
+  const gradId = `tile-grad-${tone}-${title.replace(/\s+/g, "-")}`;
+  return (
+    <article className={`summary-tile panel tone-${tone}`}>
+      <span className="summary-tile-icon">{icon}</span>
+      <div className="summary-tile-copy">
+        <strong>{value}</strong>
+        <small>{title}</small>
+      </div>
+      {hasSparkline && (
+        <svg className="summary-sparkline" viewBox="0 0 120 34" aria-hidden="true">
+          <defs>
+            <linearGradient id={gradId} x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stopColor="currentColor" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <polygon points={area} fill={`url(#${gradId})`} />
+          <polyline points={line} />
+        </svg>
+      )}
+    </article>
+  );
 }
 
 function notificationTrend(notifications: NotificationDto[]): number[] {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const values = Array.from({ length: 7 }, () => 0);
-  notifications.forEach(({ createdAt }) => {
-    if (!createdAt) return;
-    const created = new Date(createdAt);
-    if (Number.isNaN(created.getTime())) return;
-    created.setHours(0, 0, 0, 0);
-    const offset = Math.round((today.getTime() - created.getTime()) / 86_400_000);
-    if (offset >= 0 && offset < values.length) values[values.length - 1 - offset] += 1;
+  const timestamps = notifications
+    .map(({ createdAt }) => createdAt ? new Date(createdAt.includes("T") ? createdAt : `${createdAt.replace(" ", "T")}Z`).getTime() : Number.NaN)
+    .filter((value) => !Number.isNaN(value))
+    .sort((a, b) => a - b);
+  if (!timestamps.length) return [0, 0, 0, 0, 0, 0];
+  const buckets = Array.from({ length: 8 }, () => 0);
+  const now = Math.max(Date.now(), timestamps[timestamps.length - 1]);
+  const span = Math.max(3_600_000, now - timestamps[0]);
+  timestamps.forEach((ts) => {
+    const ratio = (ts - timestamps[0]) / span;
+    const index = Math.min(buckets.length - 1, Math.max(0, Math.floor(ratio * (buckets.length - 1))));
+    buckets[index] += 1;
   });
-  return values;
+  let cumulative = 0;
+  return buckets.map((value) => {
+    cumulative += value;
+    return cumulative;
+  });
 }
 
 function sameDay(left: Date, right: Date) {
@@ -384,17 +698,23 @@ function eventColumnPositions(events: CalendarEventDto[]) {
     groupEnd = Math.max(groupEnd, end);
   }
   if (group.length) groups.push(group);
-  for (const overlaps of groups) {
-    const columnEnds: number[] = [];
-    const assigned: Array<{ event: CalendarEventDto; column: number }> = [];
-    for (const event of overlaps) {
+  for (const cluster of groups) {
+    const laneEnds: number[] = [];
+    const assigned: { id: string; lane: number }[] = [];
+    for (const event of cluster) {
       const start = new Date(event.startsAt).getTime();
-      let column = columnEnds.findIndex((end) => end <= start);
-      if (column < 0) column = columnEnds.length;
-      columnEnds[column] = new Date(event.endsAt).getTime();
-      assigned.push({ event, column });
+      const end = new Date(event.endsAt).getTime();
+      let lane = laneEnds.findIndex((laneEnd) => laneEnd <= start);
+      if (lane === -1) {
+        lane = laneEnds.length;
+        laneEnds.push(end);
+      } else {
+        laneEnds[lane] = end;
+      }
+      assigned.push({ id: event.id, lane });
     }
-    for (const item of assigned) positions.set(item.event.id, { column: item.column, count: columnEnds.length });
+    const count = Math.max(1, laneEnds.length);
+    for (const entry of assigned) positions.set(entry.id, { column: entry.lane, count });
   }
   return positions;
 }
