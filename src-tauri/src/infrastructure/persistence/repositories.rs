@@ -107,7 +107,10 @@ impl TaskRepository for SqliteTaskRepository {
     fn save_task(&self, task: &Task) -> Result<(), ApplicationError> {
         self.save_task_at(
             task,
-            &chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+            &chrono::Local::now()
+                .naive_local()
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string(),
         )
     }
 

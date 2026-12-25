@@ -149,10 +149,9 @@ pub struct DashboardDto {
     pub system_health: SystemHealthDto,
 }
 
-impl From<DashboardSnapshot> for DashboardDto {
-    fn from(snapshot: DashboardSnapshot) -> Self {
+impl DashboardDto {
+    pub fn from_snapshot_at(snapshot: DashboardSnapshot, now: NaiveDateTime) -> Self {
         const COLORS: [&str; 5] = ["#1488ef", "#0878d2", "#05cbd1", "#9adf65", "#f6bd4c"];
-        let now = Local::now().naive_local();
         Self {
             total_tasks: snapshot.total_tasks,
             completed_tasks: snapshot.completed_tasks,
@@ -210,6 +209,12 @@ impl From<DashboardSnapshot> for DashboardDto {
                 app_version: snapshot.system_health.app_version,
             },
         }
+    }
+}
+
+impl From<DashboardSnapshot> for DashboardDto {
+    fn from(snapshot: DashboardSnapshot) -> Self {
+        Self::from_snapshot_at(snapshot, Local::now().naive_local())
     }
 }
 

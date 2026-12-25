@@ -1,8 +1,8 @@
 # Session Pickup — teteloso
 
 ## Current Status
-- **Active Branch:** `feat/ui-reference-fidelity` (branched off `main` after PR #2 merged Task 09 prompt).
-- **Phase:** Completed Task 09 visual fidelity and layout alignment across all six screens with bundled `@fontsource/inter`, verified with Playwright (13/13 E2E), Vitest (9/9), Rust tests (35/35), SVG evals (3/3), and updated side-by-side captures under `evals/traces/task-9/`. Ready to push and merge into `main`, then begin Task 06 security hardening.
+- **Active Branch:** `fix/delete-confirmation-and-datetime-handling` (branched off `main` after PR #3 merged Task 09).
+- **Phase:** Fixed desktop delete confirmation (`window.confirm` replaced with an accessible in-app `ConfirmDialog` across Tarefas, Agenda, and Notificações) and resolved WebKit/WKWebView and Rust date/time bugs across tasks, events, notifications, and the Agenda time grid. Ready to push and open PR into `main`.
 
 ## Completed
 - Defined repository AI structure (`prompts/`, `data/`, `agents/`, `evals/`, `infra/`, `PLANNING/`, `PICKUP.md`, `DEPENDENCIES.md`).
@@ -24,10 +24,11 @@
 - Captured desktop startup with a seeded, isolated `task5-final` profile and verified its encrypted contents via the opt-in profile verifier.
 - Conducted a read-only security and architecture review and authored scoped task prompts `prompts/tasks/06-security-hardening-dev-isolation-and-webview.md`, `prompts/tasks/07-data-safety-migrations-backups-and-ci.md`, and `prompts/tasks/08-architecture-concurrency-contracts-and-cleanup.md` (merged into `main` via PR #1).
 - Audited all six rendered screen captures (`evals/traces/task-5/captures/*.png`) directly against `data/raw/ui/*.png` and authored `prompts/tasks/09-refine-ui-visual-fidelity-to-references.md` (merged into `main` via PR #2).
-- Completed Task 09 across all six screens (`AppShell`, `Dashboard`, `Tarefas`, `Agenda`, `Notificações`, `Relatórios`, `Configurações`), bundling `@fontsource/inter`, aligning layout grids/typography/CTAs/iconography/`DD/MM` dates, fixing an Agenda `Dia`-view crash and mobile overflow on `/relatorios`, and recording captures and scorecard under `evals/traces/task-9/` and `evals/scorecards/2026-12-25-task-9-ui-reference-fidelity.md`.
+- Completed Task 09 across all six screens (`AppShell`, `Dashboard`, `Tarefas`, `Agenda`, `Notificações`, `Relatórios`, `Configurações`), bundling `@fontsource/inter`, aligning layout grids/typography/CTAs/iconography/`DD/MM` dates, fixing an Agenda `Dia`-view crash and mobile overflow on `/relatorios`, and recording captures and scorecard under `evals/traces/task-9/` and `evals/scorecards/2026-12-25-task-9-ui-reference-fidelity.md` (merged into `main` via PR #3).
+- Replaced `window.confirm` with an in-app `ConfirmDialog` across Tarefas, Agenda, and Notificações so deletions work reliably in Tauri macOS WKWebView, added WebKit-safe local datetime utilities (`src/domain/date-time.ts`), aligned Agenda hour gridlines with dynamic bounds and default event slots, preserved exact task due times, and normalized Rust domain/DTO timestamps and clock injection.
 
 ## Immediate Next Steps
-1. Push `feat/ui-reference-fidelity` and merge PR into `main`.
+1. Push `fix/delete-confirmation-and-datetime-handling` and merge PR into `main`.
 2. Execute `Task 06` (Wave 1: dev/prod isolation, loopback dev server, CSP, capabilities/command allowlist/navigation guard, key zeroization, error sanitization, Unix file permissions, and `localStorage` validation).
 3. Execute `Task 07` (Wave 2: schema downgrade guard, migration `v4` constraints, encrypted backup/recovery, threat-model ADR, and GitHub Actions CI with dependency auditing).
 4. Execute `Task 08` (Wave 3: async DB execution, cached integrity checks, clean boundaries, split endpoints, UTC timestamps + dynamic overdue, event domain errors, and single-source SVG assets).

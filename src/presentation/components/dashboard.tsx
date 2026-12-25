@@ -8,6 +8,7 @@ import {
   Info, LockKeyhole, Settings, ShieldCheck, User, UsersRound, XCircle,
 } from "lucide-react";
 import type { DashboardDto, NotificationDto, TaskDto, TaskStatus } from "@/domain/dashboard-dto";
+import { formatFullDateTimePtBr } from "@/domain/date-time";
 import { GetDashboard } from "@/application/use-cases/get-dashboard";
 import { createDashboardGateway } from "@/infrastructure/dashboard-gateway-factory";
 import { AppShell } from "@/presentation/components/app-shell";
@@ -39,9 +40,7 @@ function formatMonthYear(date: Date): string {
 }
 
 function formatNotificationTimestamp(value: string): string {
-  const normalized = value.includes("T") ? value : value.replace(" ", "T");
-  const timestamp = new Date(`${normalized}${/[zZ]|[+-]\d{2}:?\d{2}$/.test(normalized) ? "" : "Z"}`);
-  return Number.isNaN(timestamp.getTime()) ? value : timestamp.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+  return formatFullDateTimePtBr(value);
 }
 
 export function Dashboard() {

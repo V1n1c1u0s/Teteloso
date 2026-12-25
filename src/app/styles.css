@@ -796,6 +796,41 @@ kbd {
 .form-error { margin: 0; color: #ff7180; font-size: 12px; }
 .task-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
 
+.confirm-dialog { width: min(440px, 100%); padding: 20px 22px; display: grid; gap: 16px; }
+.confirm-dialog-header { display: flex; align-items: flex-start; gap: 13px; }
+.confirm-dialog-icon {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: #ff586d;
+  border: 1px solid rgba(255, 71, 96, 0.5);
+  background: rgba(120, 18, 36, 0.28);
+}
+.confirm-dialog-copy { min-width: 0; flex: 1; display: grid; gap: 5px; }
+.confirm-dialog-copy h2 { margin: 0; color: #ebf5ff; font-size: 17px; font-weight: 600; }
+.confirm-dialog-copy p { margin: 0; color: #9dbcd3; font-size: 13px; line-height: 1.48; }
+.confirm-dialog-close {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: #84adc8;
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+  background: rgba(6, 20, 35, 0.72);
+}
+.confirm-danger-solid {
+  color: #ffffff;
+  border-color: rgba(255, 92, 114, 0.85);
+  background: linear-gradient(135deg, #ff4760, #c81e3b);
+  box-shadow: 0 4px 14px rgba(255, 71, 96, 0.3);
+}
+.confirm-danger-solid:hover:not(:disabled) { filter: brightness(1.08); background: linear-gradient(135deg, #ff4760, #c81e3b); }
+
 /* ================= TAREFAS ================= */
 .tasks-page-content { display: grid; gap: 14px; min-width: 0; flex: 1; align-content: start; }
 .task-reference-toolbar {
@@ -1222,16 +1257,19 @@ kbd {
 .week-grid-header > button span { font-size: 12.5px; font-weight: 500; }
 .week-grid-header > button strong { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
-.week-grid-body { position: relative; flex: 1; min-height: 438px; display: grid; grid-template-columns: 64px minmax(0, 1fr); }
+.week-grid-body { position: relative; flex: 1; min-height: 438px; display: grid; grid-template-columns: 64px minmax(0, 1fr); margin: 12px 0; }
 .week-time-axis {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 14px 10px 14px 0;
+  position: relative;
   color: #8eb4ce;
   text-align: right;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+.week-time-axis span {
+  position: absolute;
+  right: 10px;
+  transform: translateY(-50%);
+  line-height: 1;
 }
 .week-time-axis .axis-masked { opacity: 0; }
 .week-day-columns { display: grid; }
@@ -1239,7 +1277,7 @@ kbd {
   position: relative;
   min-width: 0;
   border-left: 1px solid rgba(14, 114, 166, 0.22);
-  background: repeating-linear-gradient(to bottom, rgba(14, 114, 166, 0.2) 0, rgba(14, 114, 166, 0.2) 1px, transparent 1px, transparent calc(100% / 6));
+  background: repeating-linear-gradient(to bottom, rgba(14, 114, 166, 0.22) 0, rgba(14, 114, 166, 0.22) 1px, transparent 1px, transparent calc(100% / var(--grid-segments, 6)));
 }
 .week-day-column.current {
   background-color: rgba(14, 165, 220, 0.08);
@@ -1250,9 +1288,9 @@ kbd {
   z-index: 1;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   overflow: hidden;
-  padding: 6px 8px;
+  padding: 3px 7px;
   color: #edf7ff;
   border: 1px solid var(--event-color, #18b8f8);
   border-radius: 9px;
@@ -1261,14 +1299,21 @@ kbd {
   text-align: left;
 }
 .week-event-icon { flex: none; display: grid; place-items: center; opacity: 0.95; }
-.week-event strong {
+.week-event-copy { min-width: 0; display: grid; gap: 1px; }
+.week-event-copy strong {
   display: -webkit-box;
   overflow: hidden;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
-  line-height: 1.25;
+  line-height: 1.12;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
+}
+.week-event-copy small {
+  color: rgba(215, 242, 255, 0.84);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 .week-event.selected { box-shadow: 0 0 0 1.5px #d4f9ff, 0 0 16px rgba(24, 214, 255, 0.42); }
 .agenda-current-time { position: absolute; z-index: 4; right: 0; left: 0; height: 0; pointer-events: none; }
