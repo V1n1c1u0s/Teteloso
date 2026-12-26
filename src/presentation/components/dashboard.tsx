@@ -11,6 +11,7 @@ import type { DashboardDto, NotificationDto, TaskDto, TaskStatus } from "@/domai
 import { formatFullDateTimePtBr } from "@/domain/date-time";
 import { GetDashboard } from "@/application/use-cases/get-dashboard";
 import { createDashboardGateway } from "@/infrastructure/dashboard-gateway-factory";
+import { subscribeNotificationUpdates } from "@/infrastructure/notifications-events";
 import { AppShell } from "@/presentation/components/app-shell";
 
 const initialCalendarDate = new Date();
@@ -62,6 +63,7 @@ export function Dashboard() {
 
   useEffect(() => {
     void loadDashboard();
+    return subscribeNotificationUpdates(() => { void loadDashboard(); });
   }, [loadDashboard]);
 
   const filteredTasks = useMemo(() => {

@@ -1,8 +1,8 @@
 # Session Pickup — teteloso
 
 ## Current Status
-- **Active Branch:** `fix/delete-confirmation-and-datetime-handling` (branched off `main` after PR #3 merged Task 09).
-- **Phase:** Fixed desktop delete confirmation (`window.confirm` replaced with an accessible in-app `ConfirmDialog` across Tarefas, Agenda, and Notificações) and resolved WebKit/WKWebView and Rust date/time bugs across tasks, events, notifications, and the Agenda time grid. Ready to push and open PR into `main`.
+- **Active Branch:** `feat/desktop-notifications-and-reminders` (branched off `main` after PR #4 merged delete-confirmation and datetime fixes).
+- **Phase:** Implemented end-to-end desktop notifications and native OS reminders (`tauri-plugin-notification`), schema migration `v4` (`delivered_reminders` + `app_preferences`), deduplicated background reminder/overdue evaluation, real notification triggers for task completion and calendar events, live `notifications-updated` UI sync, timestamp-based notification sorting, and Settings → Notificações controls (reminders toggle + test notification). Ready to push and merge into `main`.
 
 ## Completed
 - Defined repository AI structure (`prompts/`, `data/`, `agents/`, `evals/`, `infra/`, `PLANNING/`, `PICKUP.md`, `DEPENDENCIES.md`).
@@ -25,10 +25,11 @@
 - Conducted a read-only security and architecture review and authored scoped task prompts `prompts/tasks/06-security-hardening-dev-isolation-and-webview.md`, `prompts/tasks/07-data-safety-migrations-backups-and-ci.md`, and `prompts/tasks/08-architecture-concurrency-contracts-and-cleanup.md` (merged into `main` via PR #1).
 - Audited all six rendered screen captures (`evals/traces/task-5/captures/*.png`) directly against `data/raw/ui/*.png` and authored `prompts/tasks/09-refine-ui-visual-fidelity-to-references.md` (merged into `main` via PR #2).
 - Completed Task 09 across all six screens (`AppShell`, `Dashboard`, `Tarefas`, `Agenda`, `Notificações`, `Relatórios`, `Configurações`), bundling `@fontsource/inter`, aligning layout grids/typography/CTAs/iconography/`DD/MM` dates, fixing an Agenda `Dia`-view crash and mobile overflow on `/relatorios`, and recording captures and scorecard under `evals/traces/task-9/` and `evals/scorecards/2026-12-25-task-9-ui-reference-fidelity.md` (merged into `main` via PR #3).
-- Replaced `window.confirm` with an in-app `ConfirmDialog` across Tarefas, Agenda, and Notificações so deletions work reliably in Tauri macOS WKWebView, added WebKit-safe local datetime utilities (`src/domain/date-time.ts`), aligned Agenda hour gridlines with dynamic bounds and default event slots, preserved exact task due times, and normalized Rust domain/DTO timestamps and clock injection.
+- Replaced `window.confirm` with an in-app `ConfirmDialog` across Tarefas, Agenda, and Notificações so deletions work reliably in Tauri macOS WKWebView, added WebKit-safe local datetime utilities (`src/domain/date-time.ts`), aligned Agenda hour gridlines with dynamic bounds and default event slots, preserved exact task due times, and normalized Rust domain/DTO timestamps and clock injection (merged into `main` via PR #4).
+- Added end-to-end desktop notifications and native OS reminders (`tauri-plugin-notification`), migration `v4` (`delivered_reminders` and `app_preferences`), `EvaluateDueNotifications` background scheduler (30s interval) for overdue tasks, due-soon tasks (≤30 min), and calendar event reminders with reschedule-aware deduplication, completion/event-creation notifications, live `notifications-updated` event subscription, numeric timestamp sorting in `/notificacoes`, and Settings → Notificações toggle + test notification button.
 
 ## Immediate Next Steps
-1. Push `fix/delete-confirmation-and-datetime-handling` and merge PR into `main`.
+1. Push `feat/desktop-notifications-and-reminders` and merge PR into `main`.
 2. Execute `Task 06` (Wave 1: dev/prod isolation, loopback dev server, CSP, capabilities/command allowlist/navigation guard, key zeroization, error sanitization, Unix file permissions, and `localStorage` validation).
 3. Execute `Task 07` (Wave 2: schema downgrade guard, migration `v4` constraints, encrypted backup/recovery, threat-model ADR, and GitHub Actions CI with dependency auditing).
 4. Execute `Task 08` (Wave 3: async DB execution, cached integrity checks, clean boundaries, split endpoints, UTC timestamps + dynamic overdue, event domain errors, and single-source SVG assets).

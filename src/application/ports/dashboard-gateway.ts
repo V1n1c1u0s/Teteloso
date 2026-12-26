@@ -12,4 +12,8 @@ export interface DashboardGateway {
   createCalendarEvent(input: CalendarEventInput): Promise<CalendarEventDto>;
   updateCalendarEvent(eventId: string, input: CalendarEventInput): Promise<CalendarEventDto>;
   deleteCalendarEvent(eventId: string): Promise<void>;
+  getRemindersEnabled(): Promise<boolean>;
+  setRemindersEnabled(enabled: boolean): Promise<void>;
+  sendTestNotification(): Promise<void>;
+  syncDueNotifications(): Promise<number>;
 }

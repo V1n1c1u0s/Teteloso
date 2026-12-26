@@ -5,6 +5,8 @@ import { dashboardSeed } from "@/infrastructure/dashboard-seed";
 
 export class InMemoryDashboardGateway implements DashboardGateway {
   private snapshot: DashboardDto = structuredClone(dashboardSeed);
+  private remindersEnabled = true;
+  private deliveredReminders = new Set<string>();
 
   async getDashboard(): Promise<DashboardDto> {
     return structuredClone(this.snapshot);
@@ -91,6 +93,17 @@ export class InMemoryDashboardGateway implements DashboardGateway {
     const updated: TaskDto = { ...existing, progress, status, dueLabel: formatDueLabel(existing.dueAt, status) };
     const statusDelta = (field: "completedTasks" | "inProgressTasks" | "overdueTasks") =>
       Number(status === statusForMetric[field]) - Number(existing.status === statusForMetric[field]);
+    const completionNotice = existing.status !== "completed" && status === "completed"
+      ? [{
+        id: globalThis.crypto?.randomUUID?.() ?? `notice-${Date.now()}-${Math.random()}`,
+        title: `Tarefa concluída: ${existing.title}`,
+        message: "Parabéns! A tarefa foi concluída.",
+        category: "Tarefas",
+        severity: "success" as const,
+        isRead: false,
+        createdAt: formatLocalIsoDateTime(new Date()),
+      }]
+      : [];
     this.snapshot = {
       ...this.snapshot,
       tasks: this.snapshot.tasks.map((task) => task.id === taskId ? updated : task),
@@ -103,6 +116,7 @@ export class InMemoryDashboardGateway implements DashboardGateway {
       overdueTasks: this.snapshot.overdueTasks + statusDelta("overdueTasks"),
       completionRate: (this.snapshot.completedTasks + statusDelta("completedTasks")) / this.snapshot.totalTasks * 100,
       history: appendStatusHistory(this.snapshot.history, status),
+      notifications: [...completionNotice, ...this.snapshot.notifications],
     };
     return structuredClone(updated);
   }
@@ -133,7 +147,21 @@ export class InMemoryDashboardGateway implements DashboardGateway {
 
   async createCalendarEvent(input: CalendarEventInput): Promise<CalendarEventDto> {
     const event = normalizeEvent(input, `event-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`);
+    const parsedStart = parseAppDateTime(event.startsAt);
+    const parsedEnd = parseAppDateTime(event.endsAt);
+    const schedule = parsedStart && parsedEnd
+      ? `${parsedStart.toLocaleDateString("pt-BR")} às ${parsedStart.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} – ${parsedEnd.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.`
+      : `${event.startsAt} – ${event.endsAt}.`;
     this.snapshot.events = [...this.snapshot.events, event].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+    this.snapshot.notifications = [{
+      id: globalThis.crypto?.randomUUID?.() ?? `notice-${Date.now()}-${Math.random()}`,
+      title: `Evento agendado: ${event.title}`,
+      message: schedule,
+      category: "Agenda",
+      severity: "info",
+      isRead: false,
+      createdAt: formatLocalIsoDateTime(new Date()),
+    }, ...this.snapshot.notifications];
     return structuredClone(event);
   }
 
@@ -146,6 +174,60 @@ export class InMemoryDashboardGateway implements DashboardGateway {
 
   async deleteCalendarEvent(eventId: string): Promise<void> {
     this.snapshot.events = this.snapshot.events.filter(({ id }) => id !== eventId);
+  }
+
+  async getRemindersEnabled(): Promise<boolean> {
+    return this.remindersEnabled;
+  }
+
+  async setRemindersEnabled(enabled: boolean): Promise<void> {
+    this.remindersEnabled = enabled;
+  }
+
+  async sendTestNotification(): Promise<void> {
+    this.snapshot = {
+      ...this.snapshot,
+      notifications: [{
+        id: globalThis.crypto?.randomUUID?.() ?? `notice-${Date.now()}-${Math.random()}`,
+        title: "Notificação de teste",
+        message: "As notificações do Teteloso estão ativas e funcionando.",
+        category: "Sistema",
+        severity: "info",
+        isRead: false,
+        createdAt: formatLocalIsoDateTime(new Date()),
+      }, ...this.snapshot.notifications],
+    };
+  }
+
+  async syncDueNotifications(): Promise<number> {
+    const now = Date.now();
+    let count = 0;
+    const added: DashboardDto["notifications"] = [];
+    for (const event of this.snapshot.events) {
+      if (event.reminderMinutes === null) continue;
+      const starts = parseAppDateTime(event.startsAt);
+      const ends = parseAppDateTime(event.endsAt);
+      if (!starts || !ends) continue;
+      const triggerAt = starts.getTime() - event.reminderMinutes * 60_000;
+      const key = `event-reminder:${event.id}:${event.startsAt}:${event.reminderMinutes}`;
+      if (triggerAt <= now && now <= ends.getTime() && !this.deliveredReminders.has(key)) {
+        this.deliveredReminders.add(key);
+        count += 1;
+        added.push({
+          id: globalThis.crypto?.randomUUID?.() ?? `notice-${Date.now()}-${Math.random()}`,
+          title: `Lembrete: ${event.title}`,
+          message: `Começa às ${starts.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.`,
+          category: "Agenda",
+          severity: "warning",
+          isRead: false,
+          createdAt: formatLocalIsoDateTime(new Date()),
+        });
+      }
+    }
+    if (added.length) {
+      this.snapshot = { ...this.snapshot, notifications: [...added, ...this.snapshot.notifications] };
+    }
+    return count;
   }
 }
 

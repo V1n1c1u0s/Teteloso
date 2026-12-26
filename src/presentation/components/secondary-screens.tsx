@@ -17,6 +17,7 @@ import {
 } from "@/domain/date-time";
 import { GetDashboard } from "@/application/use-cases/get-dashboard";
 import { createDashboardGateway } from "@/infrastructure/dashboard-gateway-factory";
+import { subscribeNotificationUpdates } from "@/infrastructure/notifications-events";
 import { AppShell, type ScreenName } from "@/presentation/components/app-shell";
 import { ConfirmDialog } from "@/presentation/components/confirm-dialog";
 
@@ -83,7 +84,10 @@ export function SecondaryScreenPage({ screen }: { screen: SecondaryScreen }) {
     }
   }, [gateway]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return subscribeNotificationUpdates(() => { void load(); });
+  }, [load]);
 
   if (loading && !data) return <main className="loading-state">Carregando…</main>;
   if (!data) return <main className="loading-state error-state"><p role="alert">{error}</p><button onClick={() => void load()} type="button">Tentar novamente</button></main>;
@@ -116,7 +120,7 @@ export function SecondaryScreenPage({ screen }: { screen: SecondaryScreen }) {
         }
       }} />}
       {screen === "Relatórios" && <ReportsScreen data={data} />}
-      {screen === "Configurações" && <SettingsScreen health={data.systemHealth} />}
+      {screen === "Configurações" && <SettingsScreen health={data.systemHealth} gateway={gateway} onNotificationsChanged={load} />}
     </AppShell>
   );
 }
@@ -359,7 +363,9 @@ function NotificationsScreen({ notifications, onMarkAll, onMarkOne, onDelete }: 
     const matchesFilter = filter === "Todas" || (filter === "Não Lidas" ? !item.isRead : filter === "Lidas" ? item.isRead : item.severity === "error");
     return matchesFilter;
   }).sort((left, right) => {
-    const compared = (left.createdAt ?? "").localeCompare(right.createdAt ?? "");
+    const leftTs = parseAppDateTime(left.createdAt)?.getTime() ?? 0;
+    const rightTs = parseAppDateTime(right.createdAt)?.getTime() ?? 0;
+    const compared = leftTs - rightTs;
     return sortOrder === "recent" ? -compared : compared;
   });
   const selected = visible.find((item) => item.id === selectedId) ?? visible[0] ?? null;
@@ -603,17 +609,22 @@ interface LocalPreferences { launchAtLogin: boolean; minimizeToTray: boolean; re
 const defaultPreferences: LocalPreferences = { launchAtLogin: false, minimizeToTray: true, reminders: true, theme: "Escuro", accent: "#078ef4", iconStyle: "Modernos" };
 const accentColors = ["#078ef4", "#00d3b7", "#8c64ff", "#ff435d", "#f6bd49", "#11c99b"];
 
-function SettingsScreen({ health }: { health: DashboardDto["systemHealth"] }) {
+function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: DashboardDto["systemHealth"]; gateway: ReturnType<typeof createDashboardGateway>; onNotificationsChanged: () => Promise<void> }) {
   const [preferences, setPreferences] = useState(defaultPreferences);
   const [tab, setTab] = useState<SettingsTab>("Geral");
   const [loaded, setLoaded] = useState(false);
+  const [testingNotification, setTestingNotification] = useState(false);
+  const [notificationFeedback, setNotificationFeedback] = useState<string | null>(null);
   useEffect(() => {
     try {
       const saved = localStorage.getItem("teteloso.preferences");
       if (saved) setPreferences({ ...defaultPreferences, ...JSON.parse(saved) as Partial<LocalPreferences> });
     } catch { /* Keep safe defaults when local preferences cannot be read. */ }
+    void gateway.getRemindersEnabled()
+      .then((enabled) => setPreferences((current) => ({ ...current, reminders: enabled })))
+      .catch(() => { /* Keep local fallback when backend preference is unavailable. */ });
     setLoaded(true);
-  }, []);
+  }, [gateway]);
   useEffect(() => {
     if (!loaded) return;
     try { localStorage.setItem("teteloso.preferences", JSON.stringify(preferences)); } catch { /* Preferences remain available for this session. */ }
@@ -631,7 +642,29 @@ function SettingsScreen({ health }: { health: DashboardDto["systemHealth"] }) {
     document.documentElement.style.setProperty("--cyan", preferences.accent);
     return () => media.removeEventListener("change", updateTheme);
   }, [preferences.accent, preferences.iconStyle, preferences.theme]);
-  const toggle = (key: "launchAtLogin" | "minimizeToTray" | "reminders") => setPreferences((current) => ({ ...current, [key]: !current[key] }));
+  const toggle = (key: "launchAtLogin" | "minimizeToTray" | "reminders") => {
+    const nextValue = !preferences[key];
+    setPreferences((current) => ({ ...current, [key]: nextValue }));
+    if (key === "reminders") {
+      setNotificationFeedback(null);
+      void gateway.setRemindersEnabled(nextValue)
+        .then(() => setNotificationFeedback(nextValue ? "Lembretes e alertas nativos ativados." : "Lembretes nativos pausados."))
+        .catch(() => setNotificationFeedback("Não foi possível salvar a preferência de lembretes."));
+    }
+  };
+  const triggerTestNotification = async () => {
+    setTestingNotification(true);
+    setNotificationFeedback(null);
+    try {
+      await gateway.sendTestNotification();
+      await onNotificationsChanged();
+      setNotificationFeedback("Notificação de teste enviada. Se não aparecer no sistema, verifique as permissões do Teteloso nas configurações de notificações do SO.");
+    } catch {
+      setNotificationFeedback("A notificação foi registrada no app, mas o alerta nativo do sistema não pôde ser exibido.");
+    } finally {
+      setTestingNotification(false);
+    }
+  };
   const tabIcons = { Geral: Settings, Notificações: Bell, Aparência: Palette, Privacidade: Shield, Backup: HardDrive };
 
   return <div className="screen-content settings-screen">
@@ -679,7 +712,25 @@ function SettingsScreen({ health }: { health: DashboardDto["systemHealth"] }) {
         </section>
       </div>
     </div>}
-    {tab === "Notificações" && <section className="panel settings-panel"><div className="panel-heading"><h2>Preferências de Notificação</h2></div><SettingToggle icon={<Bell size={17} />} title="Lembretes de tarefas" description="Lembretes nativos ainda não estão conectados." checked={preferences.reminders} disabled onChange={() => toggle("reminders")} /></section>}
+    {tab === "Notificações" && (
+      <section className="panel settings-panel">
+        <div className="panel-heading"><h2>Preferências de Notificação</h2></div>
+        <SettingToggle
+          icon={<Bell size={17} />}
+          title="Lembretes de tarefas e eventos"
+          description="Dispara alertas nativos do sistema para prazos próximos, tarefas atrasadas, conclusões e lembretes da agenda."
+          checked={preferences.reminders}
+          onChange={() => toggle("reminders")}
+        />
+        <div className="setting-action-row">
+          <p className="settings-footnote">Envie um alerta imediato para conferir se as notificações nativas estão liberadas no sistema operacional.</p>
+          <button className="secondary-action" disabled={testingNotification} onClick={() => void triggerTestNotification()} type="button">
+            <Bell size={15} /> {testingNotification ? "Enviando…" : "Testar notificação"}
+          </button>
+        </div>
+        {notificationFeedback && <p className="success-message" role="status">{notificationFeedback}</p>}
+      </section>
+    )}
     {tab === "Aparência" && <section className="panel settings-panel"><div className="panel-heading"><h2>Tema e Aparência</h2></div><p className="settings-footnote">As opções selecionadas ficam salvas neste dispositivo.</p><div className="appearance-row"><span>Tema</span><div className="choice-group">{(["Claro", "Escuro", "Automático"] as const).map((theme) => <button className={preferences.theme === theme ? "chosen" : ""} key={theme} onClick={() => setPreferences((current) => ({ ...current, theme }))} type="button">{theme}</button>)}</div></div><div className="appearance-row"><span>Cor Principal</span><div className="color-choices">{accentColors.map((color) => <button aria-label={`Selecionar cor ${color}`} aria-pressed={preferences.accent === color} className={preferences.accent === color ? "chosen" : ""} key={color} onClick={() => setPreferences((current) => ({ ...current, accent: color }))} style={{ "--swatch": color } as React.CSSProperties} type="button" />)}</div></div></section>}
     {tab === "Privacidade" && <section className="panel settings-panel"><div className="panel-heading"><h2>Privacidade</h2></div><p className="settings-footnote">Seus dados de tarefas permanecem no dispositivo e são armazenados no banco de dados local criptografado.</p><div className="about-health"><span>Banco de dados</span><strong className={health.databaseStatus === "available" ? "positive" : "negative"}>{health.databaseStatus === "available" ? "DISPONÍVEL" : "INDISPONÍVEL"}</strong></div></section>}
     {tab === "Backup" && <section className="panel settings-panel"><div className="panel-heading"><h2>Backup Local</h2></div><div className="about-health"><span>Último backup</span><strong>{health.lastBackup ?? "Sem registro"}</strong></div><p className="settings-footnote">Os backups são gerenciados pelo aplicativo desktop.</p></section>}

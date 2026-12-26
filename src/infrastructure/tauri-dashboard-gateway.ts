@@ -46,4 +46,20 @@ export class TauriDashboardGateway implements DashboardGateway {
   async deleteCalendarEvent(eventId: string): Promise<void> {
     await invoke("delete_calendar_event", { eventId });
   }
+
+  async getRemindersEnabled(): Promise<boolean> {
+    return invoke<boolean>("get_reminders_enabled");
+  }
+
+  async setRemindersEnabled(enabled: boolean): Promise<void> {
+    await invoke("set_reminders_enabled", { enabled });
+  }
+
+  async sendTestNotification(): Promise<void> {
+    await invoke("send_test_notification");
+  }
+
+  async syncDueNotifications(): Promise<number> {
+    return invoke<number>("sync_due_notifications");
+  }
 }

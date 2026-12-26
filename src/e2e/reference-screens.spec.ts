@@ -184,6 +184,13 @@ test("settings appearance choices persist locally and native integrations are di
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "claro");
   await expect(page.getByRole("button", { name: /iniciar com o sistema/i })).toBeDisabled();
+  await page.getByRole("button", { name: "Notificações", exact: true }).click();
+  const remindersToggle = page.getByRole("button", { name: /lembretes de tarefas e eventos/i });
+  await expect(remindersToggle).toBeEnabled();
+  await remindersToggle.click();
+  await expect(page.getByText(/lembretes nativos pausados/i)).toBeVisible();
+  await page.getByRole("button", { name: /testar notificação/i }).click();
+  await expect(page.getByText(/notificação de teste enviada/i)).toBeVisible();
 });
 
 test("global search navigates to matching tasks", async ({ page }) => {

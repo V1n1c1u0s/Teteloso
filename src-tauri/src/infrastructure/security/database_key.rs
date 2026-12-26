@@ -230,6 +230,6 @@ mod tests {
             .unwrap();
 
         assert_eq!(first_key, persisted_key);
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
     }
 }
