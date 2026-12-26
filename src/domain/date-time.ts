@@ -58,6 +58,52 @@ export function toDateTimeLocalValue(value: string | null | undefined): string {
   return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}T${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`;
 }
 
+export function splitDateTimeLocal(value: string | null | undefined): { date: string; time: string } {
+  const normalized = toDateTimeLocalValue(value);
+  if (!normalized) return { date: "", time: "" };
+  const [date = "", time = ""] = normalized.split("T");
+  return { date, time };
+}
+
+export function localDateInputValue(date = new Date()): string {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/**
+ * Combines separate `date` (YYYY-MM-DD) and `time` (HH:MM) inputs into a valid
+ * `YYYY-MM-DDTHH:MM` value. If the user edits only the time while the date is
+ * still empty, automatically fills today's date; if the user edits only the
+ * date while the time is empty, defaults to a sensible local time (`18:00`, or
+ * next hour if today is already past 17:00).
+ */
+export function mergeDateAndTime(
+  nextDate: string,
+  nextTime: string,
+  now = new Date(),
+): { value: string; date: string; time: string } {
+  const cleanDate = nextDate.trim();
+  const cleanTime = nextTime.trim();
+  if (!cleanDate && !cleanTime) {
+    return { value: "", date: "", time: "" };
+  }
+  const today = localDateInputValue(now);
+  const resolvedDate = cleanDate || today;
+  let resolvedTime = cleanTime;
+  if (!resolvedTime) {
+    if (resolvedDate === today && now.getHours() >= 18) {
+      const nextHour = Math.min(23, now.getHours() + 1);
+      resolvedTime = nextHour === now.getHours() ? "23:59" : `${pad(nextHour)}:00`;
+    } else {
+      resolvedTime = "18:00";
+    }
+  }
+  const combined = `${resolvedDate}T${resolvedTime}`;
+  if (!parseAppDateTime(combined)) {
+    return { value: "", date: cleanDate, time: cleanTime };
+  }
+  return { value: combined, date: resolvedDate, time: resolvedTime };
+}
+
 export function formatLocalIsoDateTime(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }

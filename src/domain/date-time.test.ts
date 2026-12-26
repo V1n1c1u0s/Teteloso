@@ -5,7 +5,9 @@ import {
   defaultEventSlot,
   formatCompactTaskDue,
   formatNotificationDateTime,
+  mergeDateAndTime,
   parseAppDateTime,
+  splitDateTimeLocal,
   toDateTimeLocalValue,
 } from "@/domain/date-time";
 
@@ -67,5 +69,27 @@ describe("date-time helpers (WebKit/WKWebView safe)", () => {
       { startsAt: "2025-05-24T06:30", endsAt: "2025-05-24T07:30" },
       { startsAt: "2025-05-24T21:00", endsAt: "2025-05-24T22:30" },
     ])).toEqual({ startHour: 6, endHour: 24, hours: [6, 8, 10, 12, 14, 16, 18, 20, 22, 24] });
+  });
+
+  it("auto-fills today when only time is changed and auto-fills default time when only date is changed", () => {
+    const now = new Date(2025, 4, 24, 14, 32, 0);
+    expect(mergeDateAndTime("", "19:45", now)).toEqual({
+      value: "2025-05-24T19:45",
+      date: "2025-05-24",
+      time: "19:45",
+    });
+    expect(mergeDateAndTime("2025-05-26", "", now)).toEqual({
+      value: "2025-05-26T18:00",
+      date: "2025-05-26",
+      time: "18:00",
+    });
+    const lateNow = new Date(2025, 4, 24, 23, 15, 0);
+    expect(mergeDateAndTime("2025-05-24", "", lateNow)).toEqual({
+      value: "2025-05-24T23:59",
+      date: "2025-05-24",
+      time: "23:59",
+    });
+    expect(mergeDateAndTime("", "", now)).toEqual({ value: "", date: "", time: "" });
+    expect(splitDateTimeLocal("2025-05-24 19:45:00")).toEqual({ date: "2025-05-24", time: "19:45" });
   });
 });
