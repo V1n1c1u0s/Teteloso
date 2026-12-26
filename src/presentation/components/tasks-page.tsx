@@ -12,6 +12,7 @@ import { createDashboardGateway } from "@/infrastructure/dashboard-gateway-facto
 import { subscribeNotificationUpdates } from "@/infrastructure/notifications-events";
 import { AppShell } from "@/presentation/components/app-shell";
 import { ConfirmDialog } from "@/presentation/components/confirm-dialog";
+import { DateTimeFields } from "@/presentation/components/date-time-fields";
 
 type StatusFilter = "all" | TaskStatus;
 
@@ -404,12 +405,18 @@ function TaskCreatePanel({ categories, onSubmit }: { categories: string[]; onSub
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const cleanTitle = title.trim();
+    const cleanCategory = category.trim();
+    const cleanDescription = description.trim();
     const tags = [...new Set(tagInput.split(",").map((tag) => tag.trim()).filter(Boolean))];
+    if (!cleanTitle) return setError("Informe o título da tarefa.");
+    if (!cleanCategory) return setError("Informe uma categoria.");
     if (tags.length > 10 || tags.some((tag) => tag.length > 40)) return setError("Use até 10 tags, com no máximo 40 caracteres cada.");
+    if (dueAt && !parseAppDateTime(dueAt)) return setError("Informe uma data e hora válidas.");
     setSaving(true);
     setError(null);
     try {
-      await onSubmit({ title: title.trim(), category: category.trim(), description: description.trim() || undefined, priority, dueAt: dueAt || null, tags });
+      await onSubmit({ title: cleanTitle, category: cleanCategory, description: cleanDescription || undefined, priority, dueAt: dueAt || null, tags });
       setTitle(""); setCategory(""); setDescription(""); setPriority("medium"); setDueAt(""); setTagInput("");
     } catch {
       setError("Não foi possível salvar a tarefa. Verifique os dados e tente novamente.");
@@ -419,7 +426,7 @@ function TaskCreatePanel({ categories, onSubmit }: { categories: string[]; onSub
   };
 
   return (
-    <form className="task-create-form" onSubmit={(event) => void submit(event)}>
+    <form className="task-create-form" onSubmit={(event) => void submit(event)} noValidate>
       <div className="field-block">
         <label className="sr-only" htmlFor="task-create-title">Título</label>
         <input id="task-create-title" required maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Descrição da tarefa..." />
@@ -446,16 +453,14 @@ function TaskCreatePanel({ categories, onSubmit }: { categories: string[]; onSub
           ))}
         </div>
       </fieldset>
-      <div className="field-block">
-        <div className="field-label-row">
-          <label htmlFor="task-create-due">Prazo</label>
-          <small aria-hidden="true">(opcional)</small>
-        </div>
-        <div className="input-with-icon">
-          <CalendarDays size={15} />
-          <input id="task-create-due" type="datetime-local" value={dueAt} onChange={(event) => setDueAt(event.target.value)} />
-        </div>
-      </div>
+      <DateTimeFields
+        idPrefix="task-create-due"
+        label="Prazo"
+        value={dueAt}
+        optionalHint
+        allowClear
+        onChange={setDueAt}
+      />
       <div className="field-block">
         <div className="field-label-row">
           <label htmlFor="task-create-tags">Tags</label>
@@ -522,7 +527,14 @@ function CreateTaskDialog({ categories, task, onClose, onSubmit }: { categories:
           <label>Categoria <span aria-hidden="true">*</span><input list="task-categories" maxLength={60} value={category} onChange={(event) => setCategory(event.target.value)} placeholder="Ex.: Relatórios" required /><datalist id="task-categories">{categories.map((item) => <option key={item} value={item} />)}</datalist></label>
           <label>Prioridade<select value={priority} onChange={(event) => setPriority(event.target.value as TaskPriority)}><option value="high">Alta</option><option value="medium">Média</option><option value="low">Baixa</option></select></label>
           <label>Descrição <small>(opcional)</small><textarea maxLength={1000} rows={3} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Adicione detalhes para esta tarefa" /></label>
-          <label>Prazo <small>(opcional)</small><input type="datetime-local" value={dueAt} onChange={(event) => setDueAt(event.target.value)} /></label>
+          <DateTimeFields
+            idPrefix="task-dialog-due"
+            label="Prazo"
+            value={dueAt}
+            optionalHint
+            allowClear
+            onChange={setDueAt}
+          />
           <label>Tags <small>(opcional, separadas por vírgula)</small><input value={tagInput} onChange={(event) => setTagInput(event.target.value)} placeholder="Ex.: Trabalho, Urgente" /></label>
           {validationError && <p className="form-error" role="alert">{validationError}</p>}
           <div className="task-dialog-actions"><button className="secondary-action" disabled={saving} onClick={onClose} type="button">Cancelar</button><button className="primary-action" disabled={saving} type="submit">{saving ? "Salvando…" : task ? "SALVAR ALTERAÇÕES" : "Criar Tarefa"}</button></div>

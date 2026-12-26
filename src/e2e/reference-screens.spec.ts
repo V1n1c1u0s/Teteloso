@@ -104,7 +104,8 @@ test("fixed-clock multi-day workflow changes a task to overdue", async ({ page }
   await page.goto("/tarefas");
   await page.getByRole("textbox", { name: "Título" }).fill("Conferir fatura mensal");
   await page.getByPlaceholder("Categoria").fill("Finanças");
-  await page.getByLabel(/^Prazo$/).fill("2025-05-25T15:00");
+  await page.getByLabel("Data de prazo").fill("2025-05-25");
+  await page.getByLabel("Horário de prazo").fill("15:00");
   await page.getByRole("button", { name: /criar tarefa/i }).last().click();
   await page.getByLabel("Atualizar progresso de Conferir fatura mensal").selectOption("50");
   await expect(page.getByText("EM ANDAMENTO").first()).toBeVisible();
@@ -120,8 +121,10 @@ test("calendar event CRUD and notification filters are usable", async ({ page })
   await page.getByRole("button", { name: /novo evento/i }).click();
   await page.getByLabel(/título/i).fill("Consulta de rotina");
   await page.getByLabel(/categoria/i).fill("Saúde");
-  await page.getByRole("textbox", { name: /^Início$/ }).fill("2025-05-24T14:30");
-  await page.getByRole("textbox", { name: /^Término$/ }).fill("2025-05-24T15:30");
+  await page.getByLabel("Data de início").fill("2025-05-24");
+  await page.getByLabel("Horário de início").fill("14:30");
+  await page.getByLabel("Data de término").fill("2025-05-24");
+  await page.getByLabel("Horário de término").fill("15:30");
   await page.getByRole("button", { name: "CRIAR EVENTO" }).click();
   await expect(page.getByText("Consulta de rotina").first()).toBeVisible();
   const overlappingEvent = await page.locator(".week-event").filter({ hasText: "Consulta de rotina" }).boundingBox();
@@ -214,17 +217,21 @@ test("agenda expands hour axis for late-night events and preserves task due time
   await page.getByRole("button", { name: /novo evento/i }).click();
   await page.getByLabel(/título/i).fill("Deploy noturno");
   await page.getByLabel(/categoria/i).fill("Trabalho");
-  await page.getByRole("textbox", { name: /^Início$/ }).fill("2025-05-24T21:30");
-  await page.getByRole("textbox", { name: /^Término$/ }).fill("2025-05-24T22:30");
+  await page.getByLabel("Data de início").fill("2025-05-24");
+  await page.getByLabel("Horário de início").fill("21:30");
+  await page.getByLabel("Data de término").fill("2025-05-24");
+  await page.getByLabel("Horário de término").fill("22:30");
   await page.getByRole("button", { name: "CRIAR EVENTO" }).click();
   await expect(page.getByText("Deploy noturno").first()).toBeVisible();
   await expect(page.locator(".week-time-axis").getByText("22:00")).toBeVisible();
   await expect(page.locator(".event-detail").getByText("21:30 – 22:30")).toBeVisible();
 
+  // Regression test: changing ONLY the task time without touching the date must auto-fill today and succeed.
   await page.goto("/tarefas");
   await page.getByRole("textbox", { name: "Título" }).fill("Enviar relatório final");
   await page.getByPlaceholder("Categoria").fill("Trabalho");
-  await page.getByLabel(/^Prazo$/).fill("2025-05-24T19:45");
+  await page.getByLabel("Horário de prazo").fill("19:45");
+  await expect(page.getByLabel("Data de prazo")).toHaveValue("2025-05-24");
   await page.getByRole("button", { name: /criar tarefa/i }).last().click();
   await expect(page.locator(".task-table-row").filter({ hasText: "Enviar relatório final" }).getByText("Hoje 19:45")).toBeVisible();
 });
