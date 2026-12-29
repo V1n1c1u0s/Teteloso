@@ -1,11 +1,14 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
+use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension};
 use thiserror::Error;
+
+use crate::domain::time::{format_utc_rfc3339, parse_timestamp_utc};
 
 const INITIAL_SCHEMA: &str = include_str!("migrations/v1_initial_schema.sql");
 const REFERENCE_DATA_SCHEMA: &str = include_str!("migrations/v2_reference_data.sql");
@@ -13,7 +16,7 @@ const NOTIFICATION_CATEGORY_SCHEMA: &str =
     include_str!("migrations/v3_notification_categories.sql");
 const DELIVERED_REMINDERS_SCHEMA: &str = include_str!("migrations/v4_delivered_reminders.sql");
 const TASK_CONSTRAINTS_SCHEMA: &str = include_str!("migrations/v5_task_constraints.sql");
-pub(crate) const LATEST_SCHEMA_VERSION: i64 = 5;
+pub(crate) const LATEST_SCHEMA_VERSION: i64 = 6;
 
 #[derive(Debug, Error)]
 pub enum DatabaseError {
@@ -118,6 +121,15 @@ impl EncryptedDatabase {
 
         while version < LATEST_SCHEMA_VERSION {
             let next_version = version + 1;
+            if next_version == 6 {
+                let transaction = connection.unchecked_transaction()?;
+                migrate_v6_utc_timestamps_and_base_statuses(&transaction)?;
+                transaction.pragma_update(None, "user_version", next_version)?;
+                transaction.commit()?;
+                version = next_version;
+                continue;
+            }
+
             let migration = match next_version {
                 1 => INITIAL_SCHEMA,
                 2 => REFERENCE_DATA_SCHEMA,
@@ -156,6 +168,109 @@ impl EncryptedDatabase {
         }
         Ok(())
     }
+}
+
+/// Migration v6: normalizes legacy naive local timestamps across all tables into UTC RFC 3339
+/// (`YYYY-MM-DDTHH:MM:SSZ`) and rewrites stale persisted `'overdue'` task statuses to their
+/// non-derived base status (`'not_started'` or `'in_progress'`) since `overdue` is derived on read.
+fn migrate_v6_utc_timestamps_and_base_statuses(
+    transaction: &rusqlite::Transaction<'_>,
+) -> Result<(), DatabaseError> {
+    fn normalize_column(
+        tx: &rusqlite::Transaction<'_>,
+        table: &str,
+        id_col: &str,
+        ts_col: &str,
+    ) -> Result<(), rusqlite::Error> {
+        let select_sql =
+            format!("SELECT {id_col}, {ts_col} FROM {table} WHERE {ts_col} IS NOT NULL");
+        let update_sql = format!("UPDATE {table} SET {ts_col} = ?1 WHERE {id_col} = ?2");
+        let mut updates = Vec::new();
+        {
+            let mut stmt = tx.prepare(&select_sql)?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (id, raw) = row?;
+                if raw.ends_with('Z') && raw.contains('T') {
+                    continue;
+                }
+                if let Some(parsed) = parse_timestamp_utc(&raw) {
+                    let utc = format_utc_rfc3339(parsed);
+                    if utc != raw {
+                        updates.push((utc, id));
+                    }
+                }
+            }
+        }
+        for (utc, id) in updates {
+            tx.execute(&update_sql, params![utc, id])?;
+        }
+        Ok(())
+    }
+
+    normalize_column(transaction, "tasks", "id", "due_at")?;
+    normalize_column(transaction, "tasks", "id", "created_at")?;
+    normalize_column(transaction, "tasks", "id", "updated_at")?;
+
+    // Update `starts_at` and `ends_at` in a single statement so negative/positive UTC offsets
+    // never transiently violate `CHECK (datetime(ends_at) > datetime(starts_at))`.
+    let mut event_updates = Vec::new();
+    {
+        let mut stmt = transaction.prepare("SELECT id, starts_at, ends_at FROM calendar_events")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, raw_start, raw_end) = row?;
+            let new_start = if raw_start.ends_with('Z') && raw_start.contains('T') {
+                raw_start.clone()
+            } else {
+                parse_timestamp_utc(&raw_start)
+                    .map(format_utc_rfc3339)
+                    .unwrap_or_else(|| raw_start.clone())
+            };
+            let new_end = if raw_end.ends_with('Z') && raw_end.contains('T') {
+                raw_end.clone()
+            } else {
+                parse_timestamp_utc(&raw_end)
+                    .map(format_utc_rfc3339)
+                    .unwrap_or_else(|| raw_end.clone())
+            };
+            if new_start != raw_start || new_end != raw_end {
+                event_updates.push((new_start, new_end, id));
+            }
+        }
+    }
+    for (new_start, new_end, id) in event_updates {
+        transaction.execute(
+            "UPDATE calendar_events SET starts_at = ?1, ends_at = ?2 WHERE id = ?3",
+            params![new_start, new_end, id],
+        )?;
+    }
+
+    normalize_column(transaction, "calendar_events", "id", "created_at")?;
+    normalize_column(transaction, "calendar_events", "id", "updated_at")?;
+    normalize_column(transaction, "notifications", "id", "created_at")?;
+    normalize_column(transaction, "task_history", "id", "recorded_at")?;
+    normalize_column(transaction, "backups", "id", "completed_at")?;
+    normalize_column(
+        transaction,
+        "delivered_reminders",
+        "dedup_key",
+        "delivered_at",
+    )?;
+
+    transaction.execute(
+        "UPDATE tasks SET status = CASE WHEN progress = 0 THEN 'not_started' ELSE 'in_progress' END WHERE status = 'overdue'",
+        [],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn pre_migration_snapshot_path(db_path: &Path, target_version: i64) -> PathBuf {
@@ -471,13 +586,26 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
         assert_eq!(integrity, "ok");
         assert_eq!(fk_issues, 0);
         assert_eq!(counts, (1, 1, 1, 1, 1, 1, 1, 1));
 
+        // Legacy naive local timestamps were normalized to UTC RFC 3339 in migration v6.
+        let migrated_due: String = connection
+            .query_row(
+                "SELECT due_at FROM tasks WHERE id = 'preserved-task'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            migrated_due.ends_with('Z') && migrated_due.contains('T'),
+            "expected UTC RFC 3339 due_at, got {migrated_due}"
+        );
+
         // Verify the pre-migration snapshot exists, is encrypted (not plaintext), and readable with the key.
-        let snapshot = pre_migration_snapshot_path(&path, 5);
+        let snapshot = pre_migration_snapshot_path(&path, 6);
         assert!(snapshot.is_file());
         let raw_header = std::fs::read(&snapshot).unwrap();
         assert!(!raw_header.starts_with(b"SQLite format 3\0"));

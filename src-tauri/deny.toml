@@ -8,6 +8,4 @@ targets = [
 
 [advisories]
 version = 2
-ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "chrono is marked unmaintained (not a security vulnerability); migration to jiff is tracked in Task 08 alongside the UTC timestamp refactor." },
-]
+ignore = []

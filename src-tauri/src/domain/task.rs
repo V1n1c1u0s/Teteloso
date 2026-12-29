@@ -1,10 +1,11 @@
-use chrono::{Local, NaiveDateTime};
-use serde::{Deserialize, Serialize};
+use jiff::Timestamp;
 
-use super::value_objects::{DomainError, ProgressPercentage};
+use super::{
+    time::{format_utc_rfc3339, now_utc, parse_timestamp_utc},
+    value_objects::{DomainError, ProgressPercentage},
+};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskStatus {
     NotStarted,
     InProgress,
@@ -12,8 +13,7 @@ pub enum TaskStatus {
     Overdue,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TaskPriority {
     High,
     #[default]
@@ -21,7 +21,7 @@ pub enum TaskPriority {
     Low,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {
     pub id: String,
     pub title: String,
@@ -41,7 +41,7 @@ impl Task {
         description: Option<String>,
         category: String,
         due_at: Option<String>,
-        now: NaiveDateTime,
+        now: Timestamp,
     ) -> Result<Self, DomainError> {
         let title = title.trim().to_owned();
         if title.is_empty() || title.chars().count() > 120 {
@@ -68,8 +68,8 @@ impl Task {
             .filter(|value| !value.is_empty())
         {
             Some(value) => {
-                let parsed = parse_datetime(&value).ok_or(DomainError::InvalidDueDate)?;
-                Some(parsed.format("%Y-%m-%dT%H:%M:%S").to_string())
+                let parsed = parse_timestamp_utc(&value).ok_or(DomainError::InvalidDueDate)?;
+                Some(format_utc_rfc3339(parsed))
             }
             None => None,
         };
@@ -111,11 +111,33 @@ impl Task {
         Ok(self)
     }
 
-    pub fn update_progress(&mut self, progress: ProgressPercentage) {
-        self.update_progress_at(progress, Local::now().naive_local());
+    /// Computes the effective task status dynamically at `now` (deriving `Overdue` at read time).
+    pub fn effective_status_at(&self, now: Timestamp) -> TaskStatus {
+        derive_status(self.progress, self.due_at.as_deref(), now)
     }
 
-    pub fn update_progress_at(&mut self, progress: ProgressPercentage, now: NaiveDateTime) {
+    /// Returns the non-derived base status for storage (`not_started` / `in_progress` / `completed`)
+    /// so persisted rows never hold a stale `'overdue'` status.
+    pub fn persisted_status(&self) -> TaskStatus {
+        if self.progress.value() == 100 {
+            TaskStatus::Completed
+        } else if self.progress.value() == 0 {
+            TaskStatus::NotStarted
+        } else {
+            TaskStatus::InProgress
+        }
+    }
+
+    pub fn with_effective_status_at(mut self, now: Timestamp) -> Self {
+        self.status = self.effective_status_at(now);
+        self
+    }
+
+    pub fn update_progress(&mut self, progress: ProgressPercentage) {
+        self.update_progress_at(progress, now_utc());
+    }
+
+    pub fn update_progress_at(&mut self, progress: ProgressPercentage, now: Timestamp) {
         self.progress = progress;
         self.status = derive_status(progress, self.due_at.as_deref(), now);
     }
@@ -126,15 +148,15 @@ impl Task {
     }
 }
 
-fn derive_status(
+pub fn derive_status(
     progress: ProgressPercentage,
     due_at: Option<&str>,
-    now: NaiveDateTime,
+    now: Timestamp,
 ) -> TaskStatus {
     if progress.value() == 100 {
         TaskStatus::Completed
     } else if due_at
-        .and_then(parse_datetime)
+        .and_then(parse_timestamp_utc)
         .is_some_and(|due_at| due_at < now)
     {
         TaskStatus::Overdue
@@ -145,21 +167,13 @@ fn derive_status(
     }
 }
 
-fn parse_datetime(value: &str) -> Option<NaiveDateTime> {
-    [
-        "%Y-%m-%dT%H:%M:%S%.f",
-        "%Y-%m-%d %H:%M:%S%.f",
-        "%Y-%m-%dT%H:%M",
-        "%Y-%m-%d %H:%M",
-    ]
-    .iter()
-    .find_map(|format| NaiveDateTime::parse_from_str(value, format).ok())
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Task, TaskPriority, TaskStatus};
-    use crate::domain::value_objects::{DomainError, ProgressPercentage};
+    use crate::domain::{
+        time::{add_days, now_utc, parse_timestamp_utc},
+        value_objects::{DomainError, ProgressPercentage},
+    };
 
     #[test]
     fn completion_is_derived_from_progress() {
@@ -181,17 +195,14 @@ mod tests {
     }
 
     #[test]
-    fn create_trims_fields_and_derives_initial_status_from_deadline() {
-        let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 14)
-            .unwrap()
-            .and_hms_opt(12, 0, 0)
-            .unwrap();
+    fn create_trims_fields_normalizes_utc_and_derives_initial_status_from_deadline() {
+        let now = parse_timestamp_utc("2026-12-14T12:00:00Z").unwrap();
         let task = Task::create(
             "task-1".into(),
             "  Prepare report  ".into(),
             Some("  Details  ".into()),
             "  Reports  ".into(),
-            Some("2026-12-14T13:00".into()),
+            Some("2026-12-14T13:00:00Z".into()),
             now,
         )
         .unwrap();
@@ -199,7 +210,7 @@ mod tests {
         assert_eq!(task.title, "Prepare report");
         assert_eq!(task.description.as_deref(), Some("Details"));
         assert_eq!(task.category, "Reports");
-        assert_eq!(task.due_at.as_deref(), Some("2026-12-14T13:00:00"));
+        assert_eq!(task.due_at.as_deref(), Some("2026-12-14T13:00:00Z"));
         assert_eq!(task.status, TaskStatus::NotStarted);
 
         let overdue = Task::create(
@@ -207,16 +218,35 @@ mod tests {
             "Past due".into(),
             None,
             "Reports".into(),
-            Some("2026-12-14T11:59".into()),
+            Some("2026-12-14T11:59:00Z".into()),
             now,
         )
         .unwrap();
         assert_eq!(overdue.status, TaskStatus::Overdue);
+        assert_eq!(overdue.persisted_status(), TaskStatus::NotStarted);
+    }
+
+    #[test]
+    fn derives_overdue_dynamically_when_clock_advances_without_write() {
+        let before = parse_timestamp_utc("2026-12-14T10:00:00Z").unwrap();
+        let after = parse_timestamp_utc("2026-12-14T14:00:00Z").unwrap();
+        let task = Task::create(
+            "task-dyn".into(),
+            "Deadline task".into(),
+            None,
+            "Reports".into(),
+            Some("2026-12-14T12:00:00Z".into()),
+            before,
+        )
+        .unwrap();
+
+        assert_eq!(task.effective_status_at(before), TaskStatus::NotStarted);
+        assert_eq!(task.effective_status_at(after), TaskStatus::Overdue);
     }
 
     #[test]
     fn creation_rejects_blank_title_or_category_and_malformed_date() {
-        let now = chrono::Local::now().naive_local();
+        let now = now_utc();
         assert!(matches!(
             Task::create("id".into(), "  ".into(), None, "Reports".into(), None, now),
             Err(DomainError::InvalidTaskTitle)
@@ -240,17 +270,14 @@ mod tests {
 
     #[test]
     fn progress_updates_derive_completed_and_overdue_statuses() {
-        let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 14)
-            .unwrap()
-            .and_hms_opt(12, 0, 0)
-            .unwrap();
+        let now = parse_timestamp_utc("2026-12-14T12:00:00Z").unwrap();
         let mut task = Task::create(
             "task-1".into(),
             "Task".into(),
             None,
             "Reports".into(),
-            Some("2026-12-14T11:00".into()),
-            now - chrono::Duration::days(1),
+            Some("2026-12-14T11:00:00Z".into()),
+            add_days(now, -1),
         )
         .unwrap();
         task.update_progress_at(ProgressPercentage::new(50).unwrap(), now);

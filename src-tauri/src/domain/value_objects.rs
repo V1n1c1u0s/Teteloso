@@ -1,7 +1,6 @@
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProgressPercentage(u8);
 
 impl ProgressPercentage {
@@ -32,6 +31,12 @@ pub enum DomainError {
     InvalidDueDate,
     #[error("task tags must be unique, non-empty, and at most 40 characters each (maximum 10)")]
     InvalidTaskTags,
+    #[error("calendar event title is required and must not exceed 120 characters")]
+    InvalidEventTitle,
+    #[error("calendar event category is required and must not exceed 60 characters")]
+    InvalidEventCategory,
+    #[error("calendar event description must not exceed 1000 characters")]
+    InvalidEventDescription,
     #[error("calendar event date range or reminder is invalid")]
     InvalidEventSchedule,
     #[error("backup recovery passphrase must be at least 12 characters")]

@@ -1,11 +1,10 @@
-use chrono::{Duration, NaiveDateTime};
+use jiff::{tz::TimeZone, Timestamp};
 use rusqlite::{params, Connection};
 
+use crate::domain::time::{add_days, add_hours, format_utc_rfc3339, local_date_from_utc};
+
 /// Seeds only an explicitly selected disposable test profile. IDs are stable so reruns are idempotent.
-pub fn seed_simulation_data(
-    connection: &mut Connection,
-    now: NaiveDateTime,
-) -> rusqlite::Result<()> {
+pub fn seed_simulation_data(connection: &mut Connection, now: Timestamp) -> rusqlite::Result<()> {
     let transaction = connection.transaction()?;
     let categories = ["Trabalho", "Estudo", "Pessoal", "Saúde", "Casa", "Finanças"];
     let examples = [
@@ -43,24 +42,35 @@ pub fn seed_simulation_data(
                 )),
             )
         };
-        let (progress, status, due_at) = match index {
+        let (progress, stored_status, history_status, due_at) = match index {
             0..=11 => (
                 100,
                 "completed",
-                Some(now - Duration::days((index % 5) + 1)),
+                "completed",
+                Some(add_days(now, -((index % 5) + 1))),
             ),
             12..=25 => (
                 25 + (index as u8 % 7) * 10,
                 "in_progress",
-                Some(now + Duration::hours(index + 1)),
+                "in_progress",
+                Some(add_hours(now, index + 1)),
             ),
-            26..=31 => (
-                index as u8 % 2 * 30,
-                "overdue",
-                Some(now - Duration::hours(index - 24)),
+            26..=31 => {
+                let p = index as u8 % 2 * 30;
+                (
+                    p,
+                    if p == 0 { "not_started" } else { "in_progress" },
+                    "overdue",
+                    Some(add_hours(now, -(index - 24))),
+                )
+            }
+            _ if index % 4 == 0 => (0, "not_started", "not_started", None),
+            _ => (
+                0,
+                "not_started",
+                "not_started",
+                Some(add_days(now, index - 30)),
             ),
-            _ if index % 4 == 0 => (0, "not_started", None),
-            _ => (0, "not_started", Some(now + Duration::days(index - 30))),
         };
         let priority = match index % 3 {
             0 => "high",
@@ -70,9 +80,9 @@ pub fn seed_simulation_data(
         let task_id = format!("simulation-task-{index:02}");
         transaction.execute(
             "INSERT OR IGNORE INTO tasks (id, title, description, category, progress, status, due_at, priority) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![task_id, title, description, category, progress, status, due_at.map(|value| value.format("%Y-%m-%dT%H:%M:%S").to_string()), priority],
+            params![task_id, title, description, category, progress, stored_status, due_at.map(format_utc_rfc3339), priority],
         )?;
-        history_fixtures.push((task_id.clone(), progress, status, index));
+        history_fixtures.push((task_id.clone(), progress, history_status, index));
         for tag in [category, if index % 4 == 0 { "Urgente" } else { "Rotina" }] {
             transaction.execute(
                 "INSERT OR IGNORE INTO task_tags (task_id, tag) VALUES (?1, ?2)",
@@ -89,14 +99,19 @@ pub fn seed_simulation_data(
         "Planejar a semana",
         "Revisão de orçamento",
     ];
+    let system_tz = TimeZone::system();
+    let base_date = local_date_from_utc(now);
+
     for index in 0..15_i64 {
         let day_offset = index - 7;
-        let day = now.date() + Duration::days(day_offset);
-        let hour = 8 + (index * 3 % 12);
+        let day = local_date_from_utc(add_days(now, day_offset));
+        let hour = (8 + (index * 3 % 12)) as i8;
         let starts_at = day
-            .and_hms_opt(hour as u32, 0, 0)
-            .expect("valid fixture hour");
-        let ends_at = starts_at + Duration::hours(1);
+            .at(hour, 0, 0, 0)
+            .to_zoned_datetime(system_tz.clone())
+            .expect("valid fixture hour")
+            .timestamp();
+        let ends_at = add_hours(starts_at, 1);
         let title = event_titles[index as usize % event_titles.len()];
         let category = if index % 3 == 0 {
             "Trabalho"
@@ -107,15 +122,29 @@ pub fn seed_simulation_data(
         };
         transaction.execute(
             "INSERT OR IGNORE INTO calendar_events (id, title, category, description, starts_at, ends_at, reminder_minutes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![format!("simulation-event-{index:02}"), title, category, format!("Evento sintético de teste #{index:02}."), starts_at.format("%Y-%m-%dT%H:%M:%S").to_string(), ends_at.format("%Y-%m-%dT%H:%M:%S").to_string(), Some([15_u16, 30, 60][index as usize % 3])],
+            params![
+                format!("simulation-event-{index:02}"),
+                title,
+                category,
+                format!("Evento sintético de teste #{index:02}."),
+                format_utc_rfc3339(starts_at),
+                format_utc_rfc3339(ends_at),
+                Some([15_u16, 30, 60][index as usize % 3])
+            ],
         )?;
     }
-    let overlap_start = (now.date() + Duration::days(1))
-        .and_hms_opt(8, 30, 0)
-        .expect("valid overlapping fixture start");
+    let next_day = local_date_from_utc(add_days(now, 1));
+    let overlap_start = next_day
+        .at(8, 30, 0, 0)
+        .to_zoned_datetime(system_tz.clone())
+        .expect("valid overlapping fixture start")
+        .timestamp();
     transaction.execute(
         "INSERT OR IGNORE INTO calendar_events (id, title, category, description, starts_at, ends_at, reminder_minutes) VALUES ('simulation-event-overlap', 'Preparar reunião', 'Trabalho', 'Evento intencionalmente sobreposto para teste de layout.', ?1, ?2, 15)",
-        params![overlap_start.format("%Y-%m-%dT%H:%M:%S").to_string(), (overlap_start + Duration::hours(1)).format("%Y-%m-%dT%H:%M:%S").to_string()],
+        params![
+            format_utc_rfc3339(overlap_start),
+            format_utc_rfc3339(add_hours(overlap_start, 1))
+        ],
     )?;
 
     let notifications = [
@@ -179,31 +208,51 @@ pub fn seed_simulation_data(
     for (index, (title, message, category, severity, is_read)) in notifications.iter().enumerate() {
         transaction.execute(
             "INSERT OR IGNORE INTO notifications (id, title, message, category, severity, is_read, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![format!("simulation-notice-{index:02}"), title, message, category, severity, is_read, (now - Duration::hours(index as i64 * 3)).format("%Y-%m-%d %H:%M:%S").to_string()],
+            params![
+                format!("simulation-notice-{index:02}"),
+                title,
+                message,
+                category,
+                severity,
+                is_read,
+                format_utc_rfc3339(add_hours(now, -(index as i64 * 3)))
+            ],
         )?;
     }
 
-    let backup_at = now
-        .date()
-        .and_hms_opt(2, 15, 0)
-        .expect("valid fixture backup time");
+    let backup_at = base_date
+        .at(2, 15, 0, 0)
+        .to_zoned_datetime(system_tz.clone())
+        .expect("valid fixture backup time")
+        .timestamp();
     transaction.execute(
         "INSERT OR IGNORE INTO backups (id, completed_at, status, location) VALUES (?1, ?2, 'completed', 'test-profile')",
-        params![format!("simulation-backup-{}", now.date()), backup_at.format("%Y-%m-%d %H:%M:%S").to_string()],
+        params![
+            format!("simulation-backup-{base_date}"),
+            format_utc_rfc3339(backup_at)
+        ],
     )?;
 
+    let noon_today = base_date
+        .at(12, 0, 0, 0)
+        .to_zoned_datetime(system_tz)
+        .expect("valid fixture time")
+        .timestamp();
     for (task_id, progress, status, index) in history_fixtures {
         let recorded = if status == "overdue" {
             now
         } else {
-            now.date()
-                .and_hms_opt(12, 0, 0)
-                .expect("valid fixture time")
-                - Duration::days(index % 14)
+            add_days(noon_today, -(index % 14))
         };
         transaction.execute(
             "INSERT OR IGNORE INTO task_history (id, task_id, progress, status, recorded_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![format!("simulation-history-{index:02}"), task_id, progress, status, recorded.format("%Y-%m-%d %H:%M:%S").to_string()],
+            params![
+                format!("simulation-history-{index:02}"),
+                task_id,
+                progress,
+                status,
+                format_utc_rfc3339(recorded)
+            ],
         )?;
     }
 
@@ -221,7 +270,10 @@ mod tests {
                 MarkAllNotificationsRead, UpdateTaskProgress,
             },
         },
-        domain::task::{TaskPriority, TaskStatus},
+        domain::{
+            task::{TaskPriority, TaskStatus},
+            time::parse_timestamp_utc,
+        },
         infrastructure::persistence::{
             encrypted_sqlite::EncryptedDatabase,
             repositories::{
@@ -230,15 +282,11 @@ mod tests {
             },
         },
     };
-    use chrono::NaiveDate;
 
     #[test]
     fn seed_is_valid_repeatable_and_exercises_realistic_states() {
         let mut database = EncryptedDatabase::open(":memory:", "simulation-test-key").unwrap();
-        let now = NaiveDate::from_ymd_opt(2025, 5, 24)
-            .unwrap()
-            .and_hms_opt(14, 32, 0)
-            .unwrap();
+        let now = parse_timestamp_utc("2025-05-24T14:32:00Z").unwrap();
         seed_simulation_data(database.connection_mut(), now).unwrap();
         seed_simulation_data(database.connection_mut(), now).unwrap();
         let connection = database.connection();
@@ -257,18 +305,12 @@ mod tests {
     fn simulated_days_preserve_encrypted_data_and_recalculate_deadlines_after_reopen() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("synthetic-profile.sqlite3");
-        let day_one = NaiveDate::from_ymd_opt(2025, 5, 24)
-            .unwrap()
-            .and_hms_opt(14, 32, 0)
-            .unwrap();
-        let day_three = NaiveDate::from_ymd_opt(2025, 5, 26)
-            .unwrap()
-            .and_hms_opt(16, 0, 0)
-            .unwrap();
+        let day_one = parse_timestamp_utc("2025-05-24T14:32:00Z").unwrap();
+        let day_three = parse_timestamp_utc("2025-05-26T16:00:00Z").unwrap();
         let connection = EncryptedDatabase::open(&path, "simulation-only-test-key")
             .unwrap()
             .into_shared_connection();
-        seed_simulation_data(&mut connection.lock().unwrap(), day_one).unwrap();
+        seed_simulation_data(&mut connection.lock(), day_one).unwrap();
         let task_repository = SqliteTaskRepository::new(connection.clone());
         let created = CreateTask::new(task_repository.clone())
             .execute_at(
@@ -276,7 +318,7 @@ mod tests {
                     title: "Enviar orçamento".into(),
                     description: Some("Revisar valores antes do envio".into()),
                     category: "Finanças".into(),
-                    due_at: Some("2025-05-25T15:00:00".into()),
+                    due_at: Some("2025-05-25T15:00:00Z".into()),
                     priority: TaskPriority::High,
                     tags: vec!["Prazo".into()],
                 },
@@ -293,8 +335,8 @@ mod tests {
                 title: "Revisão semanal".into(),
                 category: "Trabalho".into(),
                 description: None,
-                starts_at: "2025-05-27T09:00:00".into(),
-                ends_at: "2025-05-27T10:00:00".into(),
+                starts_at: "2025-05-27T09:00:00Z".into(),
+                ends_at: "2025-05-27T10:00:00Z".into(),
                 reminder_minutes: Some(30),
             })
             .unwrap();
@@ -331,7 +373,6 @@ mod tests {
         assert!(snapshot.historical_data_available);
         let integrity: String = connection
             .lock()
-            .unwrap()
             .query_row("PRAGMA integrity_check", [], |row| row.get(0))
             .unwrap();
         assert_eq!(integrity, "ok");
