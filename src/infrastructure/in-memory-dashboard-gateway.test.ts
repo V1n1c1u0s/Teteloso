@@ -113,6 +113,9 @@ describe("InMemoryDashboardGateway", () => {
     expect(await gateway.getRemindersEnabled()).toBe(true);
     await gateway.setRemindersEnabled(false);
     expect(await gateway.getRemindersEnabled()).toBe(false);
+    expect(await gateway.getMinimizeToTray()).toBe(true);
+    await gateway.setMinimizeToTray(false);
+    expect(await gateway.getMinimizeToTray()).toBe(false);
 
     const task = await gateway.createTask({ title: "Finalizar testes", category: "Qualidade" });
     await gateway.updateTaskProgress(task.id, 100);

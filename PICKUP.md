@@ -1,8 +1,8 @@
 # Session Pickup — teteloso
 
 ## Current Status
-- **Active Branch:** `fix/isolate-debug-database-and-keyring` (branched off `main` after PR #6 merged Task datetime picker fix).
-- **Phase:** Isolated debug builds (`cargo tauri dev`) from production user data and OS Keychain credentials (`app_data_dir/dev/teteloso-dev.sqlite3` + `com.teteloso.desktop.dev`), with fail-closed symlink and collision guards while keeping release builds (`teteloso.sqlite3` + `com.teteloso.desktop`) unchanged. Ready to push and merge into `main`, then proceed with PR 2 (macOS squircle icon, rich notifications, and menu-bar tray/background mode).
+- **Active Branch:** `feat/desktop-tray-rich-notifications-and-icon` (branched off `main` after PR #7 merged debug DB/Keychain isolation).
+- **Phase:** Delivered PR 2 in three atomic commits: macOS dark navy squircle multi-resolution app icons (`icon.icns`, PNGs, `tray-icon.png`), rich contextual notification titles/bodies across tasks and events, and macOS Menu Bar tray icon with background execution when closing the window (enabling the persisted "Minimizar para a bandeja" toggle in Settings). Ready to push and merge into `main`.
 
 ## Completed
 - Defined repository AI structure (`prompts/`, `data/`, `agents/`, `evals/`, `infra/`, `PLANNING/`, `PICKUP.md`, `DEPENDENCIES.md`).
@@ -28,11 +28,12 @@
 - Replaced `window.confirm` with an in-app `ConfirmDialog` across Tarefas, Agenda, and Notificações so deletions work reliably in Tauri macOS WKWebView, added WebKit-safe local datetime utilities (`src/domain/date-time.ts`), aligned Agenda hour gridlines with dynamic bounds and default event slots, preserved exact task due times, and normalized Rust domain/DTO timestamps and clock injection (merged into `main` via PR #4).
 - Added end-to-end desktop notifications and native OS reminders (`tauri-plugin-notification`), migration `v4` (`delivered_reminders` and `app_preferences`), `EvaluateDueNotifications` background scheduler (30s interval) for overdue tasks, due-soon tasks (≤30 min), and calendar event reminders with reschedule-aware deduplication, completion/event-creation notifications, live `notifications-updated` event subscription, numeric timestamp sorting in `/notificacoes`, and Settings → Notificações toggle + test notification button (merged into `main` via PR #5).
 - Replaced `<input type="datetime-local">` across `TaskCreatePanel`, `CreateTaskDialog`, and `CalendarEventDialog` with a synchronized `DateTimeFields` (`type="date"` + `type="time"`) component and `mergeDateAndTime`/`splitDateTimeLocal` helpers, eliminating WebKit/WKWebView `badInput` validation failures when editing only the time without manually re-selecting the date (merged into `main` via PR #6).
-- Isolated debug builds (`cargo tauri dev`) into `app_data_dir/dev/teteloso-dev.sqlite3` with dedicated OS keyring service `com.teteloso.desktop.dev` (`DevDatabaseKeyProvider`), adding fail-closed symlink/collision guards and unit tests while keeping release builds bound to `teteloso.sqlite3` and `com.teteloso.desktop` (Task 06 item S1).
+- Isolated debug builds (`cargo tauri dev`) into `app_data_dir/dev/teteloso-dev.sqlite3` with dedicated OS keyring service `com.teteloso.desktop.dev` (`DevDatabaseKeyProvider`), adding fail-closed symlink/collision guards and unit tests while keeping release builds bound to `teteloso.sqlite3` and `com.teteloso.desktop` (Task 06 item S1; merged into `main` via PR #7).
+- Added repeatable icon generator (`infra/brand/build-app-icons.mjs`) producing a macOS dark navy squircle `icon.icns` (16px–1024px), Tauri PNGs, and `tray-icon.png`; enriched notification titles/bodies with priority, category, exact schedule, progress, and description excerpts; and wired `tauri` `tray-icon` + Menu Bar menu, `CloseRequested` hide-to-tray background mode, macOS `RunEvent::Reopen` dock restore, and persisted `minimize_to_tray` toggle in Settings.
 
 ## Immediate Next Steps
-1. Push `fix/isolate-debug-database-and-keyring` and merge PR into `main`.
-2. Execute PR 2: macOS dark navy squircle `.icns` icon, richer notification titles/bodies, and Menu Bar tray icon with "Minimizar para a bandeja" background mode.
+1. Push `feat/desktop-tray-rich-notifications-and-icon` and merge PR into `main`.
+2. Execute remaining items of `Task 06` (loopback dev server, hardened CSP, Tauri v2 capabilities/command allowlist/navigation guard, key zeroization, IPC error sanitization, Unix `0700`/`0600` DB permissions, and `localStorage` validation).
 2. Execute `Task 06` (Wave 1: dev/prod isolation, loopback dev server, CSP, capabilities/command allowlist/navigation guard, key zeroization, error sanitization, Unix file permissions, and `localStorage` validation).
 3. Execute `Task 07` (Wave 2: schema downgrade guard, migration `v4` constraints, encrypted backup/recovery, threat-model ADR, and GitHub Actions CI with dependency auditing).
 4. Execute `Task 08` (Wave 3: async DB execution, cached integrity checks, clean boundaries, split endpoints, UTC timestamps + dynamic overdue, event domain errors, and single-source SVG assets).

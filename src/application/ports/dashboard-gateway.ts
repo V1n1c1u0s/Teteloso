@@ -14,6 +14,8 @@ export interface DashboardGateway {
   deleteCalendarEvent(eventId: string): Promise<void>;
   getRemindersEnabled(): Promise<boolean>;
   setRemindersEnabled(enabled: boolean): Promise<void>;
+  getMinimizeToTray(): Promise<boolean>;
+  setMinimizeToTray(enabled: boolean): Promise<void>;
   sendTestNotification(): Promise<void>;
   syncDueNotifications(): Promise<number>;
 }

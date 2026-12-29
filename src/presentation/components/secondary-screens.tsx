@@ -624,6 +624,9 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
     void gateway.getRemindersEnabled()
       .then((enabled) => setPreferences((current) => ({ ...current, reminders: enabled })))
       .catch(() => { /* Keep local fallback when backend preference is unavailable. */ });
+    void gateway.getMinimizeToTray()
+      .then((enabled) => setPreferences((current) => ({ ...current, minimizeToTray: enabled })))
+      .catch(() => { /* Keep local fallback when backend preference is unavailable. */ });
     setLoaded(true);
   }, [gateway]);
   useEffect(() => {
@@ -651,6 +654,11 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
       void gateway.setRemindersEnabled(nextValue)
         .then(() => setNotificationFeedback(nextValue ? "Lembretes e alertas nativos ativados." : "Lembretes nativos pausados."))
         .catch(() => setNotificationFeedback("Não foi possível salvar a preferência de lembretes."));
+    }
+    if (key === "minimizeToTray") {
+      void gateway.setMinimizeToTray(nextValue).catch(() => {
+        /* Preference remains stored locally if backend sync fails. */
+      });
     }
   };
   const triggerTestNotification = async () => {
@@ -680,7 +688,7 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
         <section className="panel settings-panel">
           <div className="panel-heading"><h2>Preferências Gerais</h2></div>
           <SettingToggle icon={<Sun size={16} />} title="Iniciar com o sistema" description="Integração de inicialização automática ainda não está disponível." checked={preferences.launchAtLogin} disabled onChange={() => toggle("launchAtLogin")} />
-          <SettingToggle icon={<Moon size={16} />} title="Minimizar para a bandeja" description="Integração com a bandeja ainda não está disponível." checked={preferences.minimizeToTray} disabled onChange={() => toggle("minimizeToTray")} />
+          <SettingToggle icon={<Moon size={16} />} title="Minimizar para a bandeja" description="Mantém o teteloso na barra de menus ao fechar a janela para continuar enviando notificações." checked={preferences.minimizeToTray} onChange={() => toggle("minimizeToTray")} />
           <label className="setting-select"><span><Globe size={15} />Idioma da interface</span><select value="Português (Brasil)" onChange={() => undefined} disabled><option>Português (Brasil)</option></select></label>
           <label className="setting-select"><span><Clock3 size={15} />Fuso horário</span><select value="(UTC-03:00) Brasília" onChange={() => undefined} disabled><option>(UTC-03:00) Brasília</option></select></label>
           <label className="setting-select"><span><CalendarDays size={15} />Formato de data</span><select value="DD/MM/AAAA" onChange={() => undefined} disabled><option>DD/MM/AAAA</option></select></label>

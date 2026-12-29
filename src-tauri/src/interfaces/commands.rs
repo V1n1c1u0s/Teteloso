@@ -179,6 +179,20 @@ pub fn set_reminders_enabled(state: State<'_, AppState>, enabled: bool) -> Resul
 }
 
 #[tauri::command]
+pub fn get_minimize_to_tray(state: State<'_, AppState>) -> Result<bool, String> {
+    SqlitePreferenceRepository::new(state.connection.clone())
+        .get_minimize_to_tray()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn set_minimize_to_tray(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    SqlitePreferenceRepository::new(state.connection.clone())
+        .set_minimize_to_tray(enabled)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub fn send_test_notification<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,

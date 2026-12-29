@@ -10,12 +10,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use application::ports::PreferenceRepository;
 use chrono::{Local, NaiveDateTime};
 use infrastructure::{
-    persistence::encrypted_sqlite::EncryptedDatabase, security::database_key::DatabaseKeyProvider,
+    persistence::{encrypted_sqlite::EncryptedDatabase, repositories::SqlitePreferenceRepository},
+    security::database_key::DatabaseKeyProvider,
 };
 use interfaces::state::AppState;
-use tauri::Manager;
+use tauri::{
+    image::Image,
+    menu::{MenuBuilder, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Emitter, Manager, WindowEvent,
+};
 use zeroize::Zeroize;
 
 #[cfg(not(debug_assertions))]
@@ -130,7 +137,24 @@ pub fn run() {
                     }
                 });
             }
+
+            setup_tray(app)?;
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<AppState>();
+                if !state.is_exit_requested() {
+                    let minimize_to_tray =
+                        SqlitePreferenceRepository::new(state.connection.clone())
+                            .get_minimize_to_tray()
+                            .unwrap_or(true);
+                    if minimize_to_tray {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             interfaces::commands::get_dashboard,
@@ -146,15 +170,87 @@ pub fn run() {
             interfaces::commands::delete_notification,
             interfaces::commands::get_reminders_enabled,
             interfaces::commands::set_reminders_enabled,
+            interfaces::commands::get_minimize_to_tray,
+            interfaces::commands::set_minimize_to_tray,
             interfaces::commands::send_test_notification,
             interfaces::commands::sync_due_notifications
         ])
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!());
 
-    if let Err(error) = result {
-        eprintln!("teteloso startup failed: {error}");
-        std::process::exit(1);
+    match result {
+        Ok(app) => {
+            app.run(|app_handle, event| {
+                #[cfg(target_os = "macos")]
+                if let tauri::RunEvent::Reopen {
+                    has_visible_windows,
+                    ..
+                } = event
+                {
+                    if !has_visible_windows {
+                        show_main_window(app_handle);
+                    }
+                }
+                #[cfg(not(target_os = "macos"))]
+                let _ = (app_handle, event);
+            });
+        }
+        Err(error) => {
+            eprintln!("teteloso startup failed: {error}");
+            std::process::exit(1);
+        }
     }
+}
+
+fn show_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn setup_tray<R: tauri::Runtime>(
+    app: &mut tauri::App<R>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let open_item = MenuItem::with_id(app, "open", "Abrir teteloso", true, None::<&str>)?;
+    let notifications_item =
+        MenuItem::with_id(app, "notifications", "Ver notificações", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Sair do teteloso", true, None::<&str>)?;
+    let tray_menu = MenuBuilder::new(app)
+        .items(&[&open_item, &notifications_item, &separator, &quit_item])
+        .build()?;
+
+    let tray_icon = Image::from_bytes(include_bytes!("../icons/tray-icon.png"))?;
+    TrayIconBuilder::with_id("main-tray")
+        .icon(tray_icon)
+        .tooltip("teteloso")
+        .menu(&tray_menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => show_main_window(app),
+            "notifications" => {
+                show_main_window(app);
+                let _ = app.emit("navigate-route", "/notificacoes");
+            }
+            "quit" => {
+                app.state::<AppState>().request_exit();
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        })
+        .build(app)?;
+    Ok(())
 }
 
 fn read_test_clock() -> Result<NaiveDateTime, std::io::Error> {

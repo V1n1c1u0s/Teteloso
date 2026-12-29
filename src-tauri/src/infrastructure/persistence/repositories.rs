@@ -394,25 +394,47 @@ impl SqlitePreferenceRepository {
 
 impl PreferenceRepository for SqlitePreferenceRepository {
     fn get_reminders_enabled(&self) -> Result<bool, ApplicationError> {
+        self.get_bool_preference("reminders_enabled", true)
+    }
+
+    fn set_reminders_enabled(&self, enabled: bool) -> Result<(), ApplicationError> {
+        self.set_bool_preference("reminders_enabled", enabled)
+    }
+
+    fn get_minimize_to_tray(&self) -> Result<bool, ApplicationError> {
+        self.get_bool_preference("minimize_to_tray", true)
+    }
+
+    fn set_minimize_to_tray(&self, enabled: bool) -> Result<(), ApplicationError> {
+        self.set_bool_preference("minimize_to_tray", enabled)
+    }
+}
+
+impl SqlitePreferenceRepository {
+    fn get_bool_preference(&self, key: &str, default: bool) -> Result<bool, ApplicationError> {
         let connection = lock_connection(&self.connection)?;
         let stored: Option<String> = connection
             .query_row(
-                "SELECT value FROM app_preferences WHERE key = 'reminders_enabled'",
-                [],
+                "SELECT value FROM app_preferences WHERE key = ?1",
+                [key],
                 |row| row.get(0),
             )
             .optional()
             .map_err(repository_error)?;
-        Ok(!matches!(stored.as_deref(), Some("false")))
+        Ok(match stored.as_deref() {
+            Some("true") => true,
+            Some("false") => false,
+            _ => default,
+        })
     }
 
-    fn set_reminders_enabled(&self, enabled: bool) -> Result<(), ApplicationError> {
+    fn set_bool_preference(&self, key: &str, value: bool) -> Result<(), ApplicationError> {
         let connection = lock_connection(&self.connection)?;
         connection
             .execute(
-                "INSERT INTO app_preferences (key, value) VALUES ('reminders_enabled', ?1)
+                "INSERT INTO app_preferences (key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                [if enabled { "true" } else { "false" }],
+                rusqlite::params![key, if value { "true" } else { "false" }],
             )
             .map_err(repository_error)?;
         Ok(())
@@ -812,6 +834,12 @@ mod tests {
         assert!(!pref_repo.get_reminders_enabled().unwrap());
         pref_repo.set_reminders_enabled(true).unwrap();
         assert!(pref_repo.get_reminders_enabled().unwrap());
+
+        assert!(pref_repo.get_minimize_to_tray().unwrap());
+        pref_repo.set_minimize_to_tray(false).unwrap();
+        assert!(!pref_repo.get_minimize_to_tray().unwrap());
+        pref_repo.set_minimize_to_tray(true).unwrap();
+        assert!(pref_repo.get_minimize_to_tray().unwrap());
 
         let day_one = chrono::NaiveDate::from_ymd_opt(2025, 5, 24)
             .unwrap()

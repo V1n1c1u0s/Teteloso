@@ -2,11 +2,13 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Activity, Bell, CalendarDays, ChartColumn, ChevronRight, Clock3, Command,
   Home, ListTodo, MoreVertical, Search, Settings, X,
 } from "lucide-react";
 import type { CalendarEventDto, NotificationDto, SystemHealthDto, TaskDto } from "@/domain/dashboard-dto";
+import { subscribeRouteNavigation } from "@/infrastructure/notifications-events";
 
 const navigation = [
   { label: "Dashboard", icon: Home, href: "/" },
@@ -49,6 +51,7 @@ interface AppShellProps {
 type SearchResult = { id: string; title: string; subtitle: string; href: string; kind: "task" | "event" | "notification" };
 
 export function AppShell({ activeView, systemHealth, notifications, searchableTasks, searchableEvents, children }: AppShellProps) {
+  const router = useRouter();
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [now, setNow] = useState(new Date());
@@ -66,6 +69,10 @@ export function AppShell({ activeView, systemHealth, notifications, searchableTa
     const timer = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => subscribeRouteNavigation((route) => {
+    router.push(route);
+  }), [router]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

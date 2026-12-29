@@ -6,6 +6,7 @@ import { dashboardSeed } from "@/infrastructure/dashboard-seed";
 export class InMemoryDashboardGateway implements DashboardGateway {
   private snapshot: DashboardDto = structuredClone(dashboardSeed);
   private remindersEnabled = true;
+  private minimizeToTray = true;
   private deliveredReminders = new Set<string>();
 
   async getDashboard(): Promise<DashboardDto> {
@@ -182,6 +183,14 @@ export class InMemoryDashboardGateway implements DashboardGateway {
 
   async setRemindersEnabled(enabled: boolean): Promise<void> {
     this.remindersEnabled = enabled;
+  }
+
+  async getMinimizeToTray(): Promise<boolean> {
+    return this.minimizeToTray;
+  }
+
+  async setMinimizeToTray(enabled: boolean): Promise<void> {
+    this.minimizeToTray = enabled;
   }
 
   async sendTestNotification(): Promise<void> {

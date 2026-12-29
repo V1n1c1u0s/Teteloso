@@ -56,6 +56,8 @@ pub trait NotificationRepository {
 pub trait PreferenceRepository {
     fn get_reminders_enabled(&self) -> Result<bool, ApplicationError>;
     fn set_reminders_enabled(&self, enabled: bool) -> Result<(), ApplicationError>;
+    fn get_minimize_to_tray(&self) -> Result<bool, ApplicationError>;
+    fn set_minimize_to_tray(&self, enabled: bool) -> Result<(), ApplicationError>;
 }
 
 pub trait NativeNotificationDispatcher {
