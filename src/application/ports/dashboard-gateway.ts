@@ -1,4 +1,4 @@
-import type { CalendarEventDto, CalendarEventInput, CreateTaskInput, DashboardDto, TaskDto, UpdateTaskInput } from "@/domain/dashboard-dto";
+import type { BackupRecordDto, CalendarEventDto, CalendarEventInput, CreateTaskInput, DashboardDto, TaskDto, UpdateTaskInput } from "@/domain/dashboard-dto";
 
 export interface DashboardGateway {
   getDashboard(): Promise<DashboardDto>;
@@ -18,4 +18,6 @@ export interface DashboardGateway {
   setMinimizeToTray(enabled: boolean): Promise<void>;
   sendTestNotification(): Promise<void>;
   syncDueNotifications(): Promise<number>;
+  createEncryptedBackup(passphrase: string): Promise<BackupRecordDto>;
+  listBackups(): Promise<BackupRecordDto[]>;
 }

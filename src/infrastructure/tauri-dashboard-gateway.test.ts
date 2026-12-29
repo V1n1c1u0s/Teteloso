@@ -49,4 +49,20 @@ describe("TauriDashboardGateway sanitized error handling", () => {
       );
     });
   });
+
+  it("surfaces sanitized pt-BR validation errors when encrypted backup fails", async () => {
+    invokeMock.mockRejectedValueOnce({
+      code: "INVALID_BACKUP_PASSPHRASE",
+      message: "A frase-chave de recuperação deve ter pelo menos 12 caracteres.",
+    });
+
+    const gateway = new TauriDashboardGateway();
+    await expect(gateway.createEncryptedBackup("curta")).rejects.toSatisfy((error: unknown) => {
+      return (
+        error instanceof TauriCommandError &&
+        error.code === "INVALID_BACKUP_PASSPHRASE" &&
+        error.message === "A frase-chave de recuperação deve ter pelo menos 12 caracteres."
+      );
+    });
+  });
 });

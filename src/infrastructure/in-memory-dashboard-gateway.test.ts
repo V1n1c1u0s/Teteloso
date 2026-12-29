@@ -133,4 +133,20 @@ describe("InMemoryDashboardGateway", () => {
     expect(notices.some(({ title, message, category }) => title === "Evento agendado • Trabalho" && message.includes("Revisão de release") && category === "Agenda")).toBe(true);
     expect(notices.some(({ title }) => title === "Teteloso • Notificações ativas")).toBe(true);
   });
+
+  it("validates recovery passphrase length and updates backup telemetry in browser mode", async () => {
+    const gateway = new InMemoryDashboardGateway();
+    await expect(gateway.createEncryptedBackup("short")).rejects.toThrow("12 caracteres");
+
+    const record = await gateway.createEncryptedBackup("frase-chave-segura-2026");
+    expect(record.status).toBe("completed");
+    expect(record.fileName).toMatch(/^teteloso-backup-\d{14}-.*\.sqlite3$/);
+
+    const history = await gateway.listBackups();
+    expect(history).toHaveLength(1);
+    expect(history[0].id).toBe(record.id);
+
+    const dashboard = await gateway.getDashboard();
+    expect(dashboard.systemHealth.lastBackup).toBe(record.completedAt);
+  });
 });

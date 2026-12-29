@@ -1,4 +1,4 @@
-import type { CalendarEventDto, CalendarEventInput, CreateTaskInput, DashboardDto, TaskDto, TaskStatus, UpdateTaskInput } from "@/domain/dashboard-dto";
+import type { BackupRecordDto, CalendarEventDto, CalendarEventInput, CreateTaskInput, DashboardDto, TaskDto, TaskStatus, UpdateTaskInput } from "@/domain/dashboard-dto";
 import { formatCompactTaskDue, formatLocalIsoDateTime, parseAppDateTime } from "@/domain/date-time";
 import type { DashboardGateway } from "@/application/ports/dashboard-gateway";
 import { dashboardSeed } from "@/infrastructure/dashboard-seed";
@@ -8,6 +8,7 @@ export class InMemoryDashboardGateway implements DashboardGateway {
   private remindersEnabled = true;
   private minimizeToTray = true;
   private deliveredReminders = new Set<string>();
+  private backups: BackupRecordDto[] = [];
 
   async getDashboard(): Promise<DashboardDto> {
     return structuredClone(this.snapshot);
@@ -238,12 +239,43 @@ export class InMemoryDashboardGateway implements DashboardGateway {
     }
     return count;
   }
+
+  async createEncryptedBackup(passphrase: string): Promise<BackupRecordDto> {
+    if (passphrase.trim().length < 12) {
+      throw new Error("A frase-chave de recuperação deve ter pelo menos 12 caracteres.");
+    }
+    const now = new Date();
+    const stamp = formatLocalIsoDateTime(now).replace(/\D/g, "").slice(0, 14);
+    const id = globalThis.crypto?.randomUUID?.() ?? `backup-${Date.now()}`;
+    const timeLabel = `Hoje ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const record: BackupRecordDto = {
+      id,
+      completedAt: timeLabel,
+      status: "completed",
+      fileName: `teteloso-backup-${stamp}-${id.slice(0, 8)}.sqlite3`,
+    };
+    this.backups = [record, ...this.backups].slice(0, 10);
+    this.snapshot = {
+      ...this.snapshot,
+      systemHealth: {
+        ...this.snapshot.systemHealth,
+        lastBackup: timeLabel,
+      },
+    };
+    return structuredClone(record);
+  }
+
+  async listBackups(): Promise<BackupRecordDto[]> {
+    return structuredClone(this.backups);
+  }
 }
 
 function recalculate(snapshot: DashboardDto, tasks: TaskDto[]): DashboardDto {
   const existingColors = new Map(snapshot.categories.map(({ name, color }) => [name, color]));
   const categoryCounts = new Map<string, number>();
-  tasks.forEach((task) => categoryCounts.set(task.category, (categoryCounts.get(task.category) ?? 0) + 1));
+  for (const task of tasks) {
+    categoryCounts.set(task.category, (categoryCounts.get(task.category) ?? 0) + 1);
+  }
   const categories = [...categoryCounts].sort(([left], [right]) => left.localeCompare(right, "pt-BR")).map(([name, count], index) => ({
     name,
     count,
