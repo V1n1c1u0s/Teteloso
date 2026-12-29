@@ -668,8 +668,18 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
       await gateway.sendTestNotification();
       await onNotificationsChanged();
       setNotificationFeedback("Notificação de teste enviada. Se não aparecer no sistema, verifique as permissões do Teteloso nas configurações de notificações do SO.");
-    } catch {
-      setNotificationFeedback("A notificação foi registrada no app, mas o alerta nativo do sistema não pôde ser exibido.");
+    } catch (error) {
+      await onNotificationsChanged().catch(() => undefined);
+      const detail = typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "";
+      setNotificationFeedback(
+        detail.trim()
+          ? `A notificação foi registrada no app, mas o alerta nativo não pôde ser exibido: ${detail}`
+          : "A notificação foi registrada no app, mas o alerta nativo do sistema não pôde ser exibido.",
+      );
     } finally {
       setTestingNotification(false);
     }
