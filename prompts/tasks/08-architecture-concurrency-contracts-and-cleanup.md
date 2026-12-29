@@ -85,6 +85,7 @@ Run after Tasks 06 and 07 so CI, schema downgrade protection, and IPC error sani
 - Provide a safe, idempotent migration (`v6`, following Task 07's `v5` `CHECK` constraints) or backward-compatible parser so existing local naive timestamps already stored in encrypted databases are handled cleanly without data loss.
 - Compute `TaskStatus::Overdue` dynamically on read using `(progress < 100, due_at < now)` rather than relying on a stale persisted `'overdue'` status value (keep persistence backward-compatible with existing schema rows while normalizing writes to non-derived states or syncing consistently).
 - Preserve deterministic injected test clocks (`TETELOSO_TEST_CLOCK` / fixed clock in tests) using `DateTime<Utc>` / explicit offset parsing.
+- Evaluate migrating from `chrono` (unmaintained per `RUSTSEC-2026-0543`) to `jiff` during this UTC refactor so the temporary `RUSTSEC-2026-0543` ignore in `src-tauri/deny.toml` can be removed.
 
 ### 6. Introduce aggregate-specific domain errors (A9)
 

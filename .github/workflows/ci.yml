@@ -18,8 +18,8 @@ jobs:
     name: Frontend (Typecheck, Test, Build, Audit)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -34,7 +34,7 @@ jobs:
     name: Rust (Format, Clippy, Test)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Tauri Linux prerequisites
         run: |
           sudo apt-get update
@@ -63,7 +63,7 @@ jobs:
     name: Rust Security Advisories (cargo-deny)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories
@@ -74,8 +74,8 @@ jobs:
     name: Evals (Brand SVG Validation)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: python3 -m unittest discover -s evals/tests -p 'test_brand_svg.py' -v
