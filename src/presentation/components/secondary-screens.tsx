@@ -16,8 +16,10 @@ import {
   sameCalendarDay, toDateTimeLocalValue,
 } from "@/domain/date-time";
 import { GetDashboard } from "@/application/use-cases/get-dashboard";
+import { accentColors, defaultPreferences, parseLocalPreferences } from "@/domain/local-preferences";
 import { createDashboardGateway } from "@/infrastructure/dashboard-gateway-factory";
 import { subscribeNotificationUpdates } from "@/infrastructure/notifications-events";
+import { extractTauriErrorMessage, openExternalUrl } from "@/infrastructure/tauri-dashboard-gateway";
 import { AppShell, type ScreenName } from "@/presentation/components/app-shell";
 import { ConfirmDialog } from "@/presentation/components/confirm-dialog";
 import { DateTimeFields } from "@/presentation/components/date-time-fields";
@@ -606,9 +608,6 @@ function HistoryTrendChart({ points }: { points: DashboardDto["history"] }) {
 }
 
 type SettingsTab = "Geral" | "Notificações" | "Aparência" | "Privacidade" | "Backup";
-interface LocalPreferences { launchAtLogin: boolean; minimizeToTray: boolean; reminders: boolean; theme: "Claro" | "Escuro" | "Automático"; accent: string; iconStyle: "Modernos" | "Clássicos" }
-const defaultPreferences: LocalPreferences = { launchAtLogin: false, minimizeToTray: true, reminders: true, theme: "Escuro", accent: "#078ef4", iconStyle: "Modernos" };
-const accentColors = ["#078ef4", "#00d3b7", "#8c64ff", "#ff435d", "#f6bd49", "#11c99b"];
 
 function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: DashboardDto["systemHealth"]; gateway: ReturnType<typeof createDashboardGateway>; onNotificationsChanged: () => Promise<void> }) {
   const [preferences, setPreferences] = useState(defaultPreferences);
@@ -619,7 +618,7 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
   useEffect(() => {
     try {
       const saved = localStorage.getItem("teteloso.preferences");
-      if (saved) setPreferences({ ...defaultPreferences, ...JSON.parse(saved) as Partial<LocalPreferences> });
+      if (saved) setPreferences(parseLocalPreferences(saved));
     } catch { /* Keep safe defaults when local preferences cannot be read. */ }
     void gateway.getRemindersEnabled()
       .then((enabled) => setPreferences((current) => ({ ...current, reminders: enabled })))
@@ -670,11 +669,7 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
       setNotificationFeedback("Notificação de teste enviada. Se não aparecer no sistema, verifique as permissões do Teteloso nas configurações de notificações do SO.");
     } catch (error) {
       await onNotificationsChanged().catch(() => undefined);
-      const detail = typeof error === "string"
-        ? error
-        : error instanceof Error
-          ? error.message
-          : "";
+      const detail = extractTauriErrorMessage(error, "");
       setNotificationFeedback(
         detail.trim()
           ? `A notificação foi registrada no app, mas o alerta nativo não pôde ser exibido: ${detail}`
@@ -724,8 +719,28 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
             <div><strong>Teteloso v{health.appVersion}</strong><small>Organize sua vida, seja mais produtivo!</small></div>
           </div>
           <div className="about-links">
-            <a href="https://github.com/V1n1c1u0s/Teteloso#readme" target="_blank" rel="noreferrer"><BookOpen size={14} /> Documentação</a>
-            <a href="https://github.com/V1n1c1u0s/Teteloso" target="_blank" rel="noreferrer"><Code2 size={14} /> GitHub</a>
+            <a
+              href="https://github.com/V1n1c1u0s/Teteloso#readme"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(event) => {
+                if (typeof window !== "undefined" && window.__TAURI_INTERNALS__) {
+                  event.preventDefault();
+                  void openExternalUrl("https://github.com/V1n1c1u0s/Teteloso#readme");
+                }
+              }}
+            ><BookOpen size={14} /> Documentação</a>
+            <a
+              href="https://github.com/V1n1c1u0s/Teteloso"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(event) => {
+                if (typeof window !== "undefined" && window.__TAURI_INTERNALS__) {
+                  event.preventDefault();
+                  void openExternalUrl("https://github.com/V1n1c1u0s/Teteloso");
+                }
+              }}
+            ><Code2 size={14} /> GitHub</a>
           </div>
           <button className="secondary-action about-update-button" disabled title="Verificação de atualizações ainda não está disponível nesta versão.">Verificar Atualizações</button>
         </section>

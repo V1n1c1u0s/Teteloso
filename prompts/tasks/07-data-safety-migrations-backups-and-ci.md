@@ -4,7 +4,7 @@
 
 Protect local user data against irreversible loss or silent corruption, align database-level integrity constraints with domain rules, and establish automated security and quality gates in CI.
 
-This task delivers Wave 2 of the security and architecture roadmap: fail-closed schema downgrade detection, pre-migration encrypted snapshots, defense-in-depth SQLite `CHECK` constraints (migration `v5`), an honest encrypted backup/recovery flow and threat model documentation (`ADR 0008`), and extending the baseline GitHub Actions CI + dependency auditing with any new data-safety checks.
+This task delivers Wave 2 of the security and architecture roadmap: fail-closed schema downgrade detection, pre-migration encrypted snapshots, defense-in-depth SQLite `CHECK` constraints (migration `v5`), an honest encrypted backup/recovery flow and threat model documentation (`ADR 0009`), and extending the baseline GitHub Actions CI + dependency auditing with any new data-safety checks.
 
 ## Read Before Coding
 
@@ -74,7 +74,7 @@ Choose and execute the clean local-first design across domain, application, infr
 
 ### 4. Document the security threat model and release-signing posture (S7)
 
-- Add `PLANNING/adr/0008-security-threat-model-and-key-recovery.md` documenting:
+- Add `PLANNING/adr/0009-security-threat-model-and-key-recovery.md` documenting:
   - In-scope threats (offline disk theft, accidental plaintext writes, WebView XSS → IPC escalation, dev/prod cross-contamination) vs. out-of-scope threats (compromised same-UID local malware/root).
   - Platform keyring behavior: Apple Keychain ACL tied to macOS code signing/notarization, Windows Credential Manager, and Linux `keyring` backend trade-offs (Secret Service vs. kernel keyutils).
   - Release signing and notarization prerequisites before publishing `v0.1.0` binaries (configuring Developer ID `signingIdentity` / Hardened Runtime / Apple notarization outside committed secrets).
@@ -115,7 +115,7 @@ Run and report the exact output of:
 - Databases from newer app versions fail closed without modification.
 - Upgrading from `v1`–`v4` to `v5` preserves all user data, enforces `tasks` `CHECK` constraints, passes foreign-key and integrity checks, and writes an encrypted pre-migration snapshot.
 - Backup/recovery is either implemented end-to-end with encrypted output and real telemetry or clearly gated in the UI with a tracked follow-up.
-- Threat model and release-signing requirements are documented in `PLANNING/adr/0008-security-threat-model-and-key-recovery.md`.
+- Threat model and release-signing requirements are documented in `PLANNING/adr/0009-security-threat-model-and-key-recovery.md`.
 - `.github/workflows/ci.yml`, `.github/dependabot.yml`, and `src-tauri/deny.toml` cover all new checks and their local equivalents pass.
 - All automated checks pass, or environment-specific blockers (such as missing `cargo-deny` locally) are reported as `UNVERIFIED`.
 

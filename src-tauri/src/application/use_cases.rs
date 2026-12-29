@@ -303,8 +303,7 @@ impl<R: CalendarEventRepository> CreateCalendarEvent<R> {
             input.starts_at,
             input.ends_at,
             input.reminder_minutes,
-        )
-        .map_err(|error| ApplicationError::InvalidData(error.to_string()))?;
+        )?;
         self.repository.insert_event(&event)?;
         Ok(event)
     }
@@ -377,8 +376,7 @@ impl<R: CalendarEventRepository> UpdateCalendarEvent<R> {
             input.starts_at,
             input.ends_at,
             input.reminder_minutes,
-        )
-        .map_err(|error| ApplicationError::InvalidData(error.to_string()))?;
+        )?;
         self.repository.save_event(&event)?;
         Ok(event)
     }
@@ -424,10 +422,8 @@ impl<R: TaskCreationRepository> CreateTask<R> {
             input.category,
             input.due_at,
             now,
-        )
-        .map_err(|error| ApplicationError::InvalidData(error.to_string()))?
-        .with_metadata(input.priority, input.tags)
-        .map_err(|error| ApplicationError::InvalidData(error.to_string()))?;
+        )?
+        .with_metadata(input.priority, input.tags)?;
         let due_label = task
             .due_at
             .as_deref()
@@ -480,10 +476,8 @@ impl<R: TaskRepository> UpdateTask<R> {
             input.category,
             input.due_at,
             now,
-        )
-        .map_err(|error| ApplicationError::InvalidData(error.to_string()))?
-        .with_metadata(input.priority, input.tags)
-        .map_err(|error| ApplicationError::InvalidData(error.to_string()))?;
+        )?
+        .with_metadata(input.priority, input.tags)?;
         updated.update_progress_at(existing.progress, now);
         self.repository
             .save_task_at(&updated, &now.format("%Y-%m-%d %H:%M:%S").to_string())?;
@@ -524,8 +518,7 @@ impl<R: TaskRepository> UpdateTaskProgress<R> {
             .repository
             .get_task(id)?
             .ok_or(ApplicationError::NotFound)?;
-        let progress = ProgressPercentage::new(progress)
-            .map_err(|error| ApplicationError::InvalidData(error.to_string()))?;
+        let progress = ProgressPercentage::new(progress)?;
         task.update_progress_at(progress, now);
         self.repository
             .save_task_at(&task, &now.format("%Y-%m-%d %H:%M:%S").to_string())?;

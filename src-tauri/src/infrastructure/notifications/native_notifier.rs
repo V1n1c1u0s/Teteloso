@@ -28,7 +28,7 @@ impl<R: Runtime> NativeNotificationDispatcher for TauriNativeNotificationDispatc
             .title(title)
             .body(body)
             .show()
-            .map_err(|error| ApplicationError::Repository(error.to_string()))
+            .map_err(|error| ApplicationError::NotificationDelivery(error.to_string()))
     }
 }
 
@@ -226,10 +226,7 @@ mod macos {
         };
 
         if !granted {
-            return Err(ApplicationError::Repository(
-                "Notificações desativadas no macOS. Ative o teteloso em Ajustes do Sistema > Notificações."
-                    .into(),
-            ));
+            return Err(ApplicationError::NotificationPermissionDenied);
         }
 
         let content = UNMutableNotificationContent::new();
@@ -265,11 +262,9 @@ mod macos {
 
         match add_rx.recv_timeout(Duration::from_secs(5)) {
             Ok(Ok(())) => Ok(true),
-            Ok(Err(error)) => Err(ApplicationError::Repository(format!(
-                "Falha ao entregar notificação nativa no macOS: {error}"
-            ))),
-            Err(_) => Err(ApplicationError::Repository(
-                "Tempo esgotado ao entregar notificação nativa no macOS.".into(),
+            Ok(Err(error)) => Err(ApplicationError::NotificationDelivery(error)),
+            Err(_) => Err(ApplicationError::NotificationDelivery(
+                "macOS UNUserNotificationCenter request timed out".into(),
             )),
         }
     }

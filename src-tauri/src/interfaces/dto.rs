@@ -2,13 +2,115 @@ use chrono::{Duration, Local, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    application::use_cases::{DashboardSnapshot, PerformancePoint},
+    application::{
+        ports::ApplicationError,
+        use_cases::{DashboardSnapshot, PerformancePoint},
+    },
     domain::{
         calendar_event::CalendarEvent,
         notification::Severity,
         task::{Task, TaskPriority, TaskStatus},
+        value_objects::DomainError,
     },
 };
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandErrorDto {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl CommandErrorDto {
+    pub fn from_application_error(error: ApplicationError) -> Self {
+        match error {
+            ApplicationError::Validation(domain_error) => Self::from_domain_error(domain_error),
+            ApplicationError::NotFound => Self {
+                code: "NOT_FOUND",
+                message: "O item solicitado não foi encontrado.".into(),
+            },
+            ApplicationError::NotificationPermissionDenied => Self {
+                code: "NOTIFICATION_PERMISSION_DENIED",
+                message: "Notificações desativadas no sistema operacional. Ative o teteloso nas configurações de notificações do SO.".into(),
+            },
+            ApplicationError::NotificationDelivery(detail) => {
+                eprintln!("native notification delivery failed: {detail}");
+                Self {
+                    code: "NOTIFICATION_DELIVERY_FAILED",
+                    message: "Não foi possível entregar o alerta nativo do sistema.".into(),
+                }
+            }
+            ApplicationError::InvalidData(detail) => {
+                eprintln!("invalid stored data encountered: {detail}");
+                Self {
+                    code: "INVALID_DATA",
+                    message: "Os dados locais encontrados são inválidos.".into(),
+                }
+            }
+            ApplicationError::Repository(detail) => {
+                eprintln!("repository error: {detail}");
+                Self {
+                    code: "PERSISTENCE_ERROR",
+                    message: "Não foi possível concluir a operação no banco de dados local.".into(),
+                }
+            }
+        }
+    }
+
+    pub fn from_domain_error(error: DomainError) -> Self {
+        match error {
+            DomainError::InvalidProgress(_) => Self {
+                code: "INVALID_PROGRESS",
+                message: "O progresso deve estar entre 0% e 100%.".into(),
+            },
+            DomainError::InvalidTaskTitle => Self {
+                code: "INVALID_TASK_TITLE",
+                message: "Informe um título com até 120 caracteres.".into(),
+            },
+            DomainError::InvalidTaskCategory => Self {
+                code: "INVALID_TASK_CATEGORY",
+                message: "Informe uma categoria com até 60 caracteres.".into(),
+            },
+            DomainError::InvalidTaskDescription => Self {
+                code: "INVALID_TASK_DESCRIPTION",
+                message: "A descrição deve ter no máximo 1000 caracteres.".into(),
+            },
+            DomainError::InvalidDueDate => Self {
+                code: "INVALID_DUE_DATE",
+                message: "A data e o horário do prazo são inválidos.".into(),
+            },
+            DomainError::InvalidTaskTags => Self {
+                code: "INVALID_TASK_TAGS",
+                message: "Use até 10 tags únicas com no máximo 40 caracteres cada.".into(),
+            },
+            DomainError::InvalidEventSchedule => Self {
+                code: "INVALID_EVENT_SCHEDULE",
+                message: "O intervalo de data/horário ou o lembrete do evento é inválido.".into(),
+            },
+        }
+    }
+
+    pub fn forbidden_external_url() -> Self {
+        Self {
+            code: "FORBIDDEN_EXTERNAL_URL",
+            message: "Este endereço externo não é permitido.".into(),
+        }
+    }
+
+    pub fn external_open_failed() -> Self {
+        Self {
+            code: "EXTERNAL_OPEN_FAILED",
+            message: "Não foi possível abrir o link no navegador padrão.".into(),
+        }
+    }
+
+    pub fn internal_error() -> Self {
+        Self {
+            code: "INTERNAL_ERROR",
+            message: "Ocorreu um erro interno ao processar a solicitação.".into(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -371,5 +473,35 @@ mod tests {
         assert_eq!(input.description.as_deref(), Some("Inspect recent events"));
         assert_eq!(input.category, "Security");
         assert_eq!(input.due_at.as_deref(), Some("2026-12-15T09:00"));
+    }
+
+    #[test]
+    fn sanitizes_repository_errors_without_leaking_sql_or_paths() {
+        let leaked = crate::application::ports::ApplicationError::Repository(
+            "SQLITE_ERROR: no such column: tasks.secret_col in /Users/alice/Library/Application Support/teteloso.sqlite3".into(),
+        );
+        let dto = super::CommandErrorDto::from_application_error(leaked);
+
+        assert_eq!(dto.code, "PERSISTENCE_ERROR");
+        assert!(!dto.message.contains("SQLITE"));
+        assert!(!dto.message.contains("tasks"));
+        assert!(!dto.message.contains("/Users/"));
+        assert!(!dto.message.contains("sqlite3"));
+    }
+
+    #[test]
+    fn maps_domain_validation_and_permission_errors_to_stable_codes() {
+        let title_err = super::CommandErrorDto::from_application_error(
+            crate::application::ports::ApplicationError::Validation(
+                crate::domain::value_objects::DomainError::InvalidTaskTitle,
+            ),
+        );
+        assert_eq!(title_err.code, "INVALID_TASK_TITLE");
+
+        let permission_err = super::CommandErrorDto::from_application_error(
+            crate::application::ports::ApplicationError::NotificationPermissionDenied,
+        );
+        assert_eq!(permission_err.code, "NOTIFICATION_PERMISSION_DENIED");
+        assert!(permission_err.message.contains("Notificações"));
     }
 }

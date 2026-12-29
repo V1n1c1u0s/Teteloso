@@ -38,12 +38,18 @@ impl EncryptedDatabase {
             return Err(DatabaseError::EmptyKey);
         }
 
-        if let Some(parent) = path
-            .as_ref()
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-        {
-            fs::create_dir_all(parent)?;
+        let path = path.as_ref();
+        let is_in_memory = path == Path::new(":memory:");
+        let mut created_dirs = Vec::new();
+        if !is_in_memory {
+            if let Some(parent) = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+            {
+                collect_missing_ancestors(parent, &mut created_dirs);
+                fs::create_dir_all(parent)?;
+                restrict_directory_permissions(&created_dirs)?;
+            }
         }
 
         let connection = Connection::open(path)?;
@@ -51,6 +57,9 @@ impl EncryptedDatabase {
         connection.pragma_update(None, "foreign_keys", "ON")?;
         Self::verify_encryption(&connection)?;
         Self::migrate(&connection)?;
+        if !is_in_memory {
+            restrict_database_file_permissions(path)?;
+        }
         Ok(Self { connection })
     }
 
@@ -101,6 +110,62 @@ impl EncryptedDatabase {
         }
         Ok(())
     }
+}
+
+#[cfg(unix)]
+fn collect_missing_ancestors(dir: &Path, created_dirs: &mut Vec<std::path::PathBuf>) {
+    let mut cursor = Some(dir);
+    while let Some(candidate) = cursor {
+        if candidate.as_os_str().is_empty() || candidate.exists() {
+            break;
+        }
+        created_dirs.push(candidate.to_path_buf());
+        cursor = candidate.parent();
+    }
+}
+
+#[cfg(not(unix))]
+fn collect_missing_ancestors(_dir: &Path, _created_dirs: &mut Vec<std::path::PathBuf>) {}
+
+#[cfg(unix)]
+fn restrict_directory_permissions(dirs: &[std::path::PathBuf]) -> Result<(), std::io::Error> {
+    use std::os::unix::fs::PermissionsExt;
+
+    for dir in dirs {
+        if dir.is_dir() {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn restrict_directory_permissions(_dirs: &[std::path::PathBuf]) -> Result<(), std::io::Error> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn restrict_database_file_permissions(path: &Path) -> Result<(), std::io::Error> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let file_mode = fs::Permissions::from_mode(0o600);
+    if path.is_file() {
+        fs::set_permissions(path, file_mode.clone())?;
+    }
+    for suffix in ["-journal", "-wal", "-shm"] {
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        let sidecar_path = Path::new(&sidecar);
+        if sidecar_path.is_file() {
+            fs::set_permissions(sidecar_path, file_mode.clone())?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn restrict_database_file_permissions(_path: &Path) -> Result<(), std::io::Error> {
+    Ok(())
 }
 
 #[cfg(test)]
@@ -257,5 +322,41 @@ mod tests {
 
         assert!(matches!(result, Err(DatabaseError::KeyMismatchOrCorrupt)));
         assert_eq!(value, "preserve me");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sets_restrictive_unix_permissions_on_app_created_dir_and_database_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let nested_dir = directory.path().join("app-owned-dir");
+        let path = nested_dir.join("teteloso.sqlite3");
+        let wal_path = nested_dir.join("teteloso.sqlite3-wal");
+
+        let first = EncryptedDatabase::open(&path, "permissions-test-key").unwrap();
+        first
+            .connection()
+            .pragma_update(None, "journal_mode", "WAL")
+            .unwrap();
+        first
+            .connection()
+            .execute(
+                "INSERT INTO tasks (id, title, category, progress, status) VALUES ('perm-test', 'Perm check', 'Security', 0, 'not_started')",
+                [],
+            )
+            .unwrap();
+        assert!(wal_path.is_file(), "WAL sidecar should exist while open");
+        std::fs::set_permissions(&wal_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let _second = EncryptedDatabase::open(&path, "permissions-test-key").unwrap();
+
+        let dir_mode = std::fs::metadata(&nested_dir).unwrap().permissions().mode() & 0o777;
+        let file_mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        let wal_mode = std::fs::metadata(&wal_path).unwrap().permissions().mode() & 0o777;
+
+        assert_eq!(dir_mode, 0o700);
+        assert_eq!(file_mode, 0o600);
+        assert_eq!(wal_mode, 0o600);
     }
 }
