@@ -138,6 +138,12 @@ pub fn run() {
                 });
             }
 
+            let click_app = app.handle().clone();
+            infrastructure::notifications::native_notifier::init_macos_notifications(move || {
+                show_main_window(&click_app);
+                let _ = click_app.emit("navigate-route", "/notificacoes");
+            });
+
             setup_tray(app)?;
             Ok(())
         })
@@ -181,14 +187,19 @@ pub fn run() {
         Ok(app) => {
             app.run(|app_handle, event| {
                 #[cfg(target_os = "macos")]
-                if let tauri::RunEvent::Reopen {
-                    has_visible_windows,
-                    ..
-                } = event
-                {
-                    if !has_visible_windows {
-                        show_main_window(app_handle);
+                match event {
+                    tauri::RunEvent::Ready => {
+                        apply_macos_dock_icon();
                     }
+                    tauri::RunEvent::Reopen {
+                        has_visible_windows,
+                        ..
+                    } => {
+                        if !has_visible_windows {
+                            show_main_window(app_handle);
+                        }
+                    }
+                    _ => {}
                 }
                 #[cfg(not(target_os = "macos"))]
                 let _ = (app_handle, event);
@@ -197,6 +208,21 @@ pub fn run() {
         Err(error) => {
             eprintln!("teteloso startup failed: {error}");
             std::process::exit(1);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn apply_macos_dock_icon() {
+    use objc2::{AllocAnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+
+    if let Some(mtm) = MainThreadMarker::new() {
+        let app = NSApplication::sharedApplication(mtm);
+        let data = NSData::with_bytes(include_bytes!("../icons/icon.png"));
+        if let Some(app_icon) = NSImage::initWithData(NSImage::alloc(), &data) {
+            unsafe { app.setApplicationIconImage(Some(&app_icon)) };
         }
     }
 }

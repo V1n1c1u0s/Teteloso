@@ -55,19 +55,24 @@ pub fn create_calendar_event<R: Runtime>(
             .map(CalendarEventDto::from)
             .map_err(|error| error.to_string())?;
     let _ = app.emit("notifications-updated", ());
+    spawn_due_notification_check(app, state.inner().clone());
     Ok(event)
 }
 
 #[tauri::command]
-pub fn update_calendar_event(
+pub fn update_calendar_event<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     event_id: String,
     request: CalendarEventRequestDto,
 ) -> Result<CalendarEventDto, String> {
-    UpdateCalendarEvent::new(SqliteCalendarEventRepository::new(state.connection.clone()))
-        .execute(event_id, request.into())
-        .map(CalendarEventDto::from)
-        .map_err(|error| error.to_string())
+    let event =
+        UpdateCalendarEvent::new(SqliteCalendarEventRepository::new(state.connection.clone()))
+            .execute(event_id, request.into())
+            .map(CalendarEventDto::from)
+            .map_err(|error| error.to_string())?;
+    spawn_due_notification_check(app, state.inner().clone());
+    Ok(event)
 }
 
 #[tauri::command]
@@ -88,6 +93,7 @@ pub fn create_task<R: Runtime>(
         .execute_at(request.into(), now)
         .map_err(|error| error.to_string())?;
     let _ = app.emit("notifications-updated", ());
+    spawn_due_notification_check(app, state.inner().clone());
     Ok(task_to_dto(task, now))
 }
 
@@ -110,15 +116,24 @@ pub fn update_task_progress<R: Runtime>(
             .get_reminders_enabled()
             .unwrap_or(true);
         if reminders_enabled {
-            let _ =
-                TauriNativeNotificationDispatcher::new(app).send(&notice.title, &notice.message);
+            let app_handle = app.clone();
+            let title = notice.title.clone();
+            let message = notice.message.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(error) =
+                    TauriNativeNotificationDispatcher::new(app_handle).send(&title, &message)
+                {
+                    eprintln!("native notification dispatch failed: {error}");
+                }
+            });
         }
     }
     Ok(task_to_dto(task, now))
 }
 
 #[tauri::command]
-pub fn update_task(
+pub fn update_task<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     task_id: String,
     request: CreateTaskRequestDto,
@@ -127,6 +142,7 @@ pub fn update_task(
     let task = UpdateTask::new(SqliteTaskRepository::new(state.connection.clone()))
         .execute(&task_id, request.into(), now)
         .map_err(|error| error.to_string())?;
+    spawn_due_notification_check(app, state.inner().clone());
     Ok(task_to_dto(task, now))
 }
 
@@ -193,7 +209,7 @@ pub fn set_minimize_to_tray(state: State<'_, AppState>, enabled: bool) -> Result
 }
 
 #[tauri::command]
-pub fn send_test_notification<R: Runtime>(
+pub async fn send_test_notification<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
@@ -211,17 +227,37 @@ pub fn send_test_notification<R: Runtime>(
         .insert_notification(&notification)
         .map_err(|error| error.to_string())?;
     let _ = app.emit("notifications-updated", ());
-    TauriNativeNotificationDispatcher::new(app)
-        .send(&notification.title, &notification.message)
-        .map_err(|error| error.to_string())
+    let title = notification.title.clone();
+    let message = notification.message.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        TauriNativeNotificationDispatcher::new(app)
+            .send(&title, &message)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-pub fn sync_due_notifications<R: Runtime>(
+pub async fn sync_due_notifications<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
 ) -> Result<usize, String> {
-    evaluate_and_dispatch_due_notifications(&app, &state).map_err(|error| error.to_string())
+    let cloned_state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        evaluate_and_dispatch_due_notifications(&app, &cloned_state)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn spawn_due_notification_check<R: Runtime>(app: AppHandle<R>, state: AppState) {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(error) = evaluate_and_dispatch_due_notifications(&app, &state) {
+            eprintln!("due notification check failed: {error}");
+        }
+    });
 }
 
 pub fn evaluate_and_dispatch_due_notifications<R: Runtime>(
