@@ -4,7 +4,7 @@
 
 Protect local user data against irreversible loss or silent corruption, align database-level integrity constraints with domain rules, and establish automated security and quality gates in CI.
 
-This task delivers Wave 2 of the security and architecture roadmap: fail-closed schema downgrade detection, pre-migration encrypted snapshots, defense-in-depth SQLite `CHECK` constraints (migration `v4`), an honest encrypted backup/recovery flow and threat model documentation, and automated GitHub Actions verification with dependency auditing.
+This task delivers Wave 2 of the security and architecture roadmap: fail-closed schema downgrade detection, pre-migration encrypted snapshots, defense-in-depth SQLite `CHECK` constraints (migration `v5`), an honest encrypted backup/recovery flow and threat model documentation (`ADR 0008`), and extending the baseline GitHub Actions CI + dependency auditing with any new data-safety checks.
 
 ## Read Before Coding
 
@@ -22,6 +22,7 @@ Read and follow:
 - `src-tauri/src/infrastructure/persistence/migrations/v1_initial_schema.sql`
 - `src-tauri/src/infrastructure/persistence/migrations/v2_reference_data.sql`
 - `src-tauri/src/infrastructure/persistence/migrations/v3_notification_categories.sql`
+- `src-tauri/src/infrastructure/persistence/migrations/v4_delivered_reminders.sql`
 - `src-tauri/src/infrastructure/persistence/repositories.rs`
 - `src-tauri/src/infrastructure/security/database_key.rs`
 - `src-tauri/scripts/sign-and-run.sh`
@@ -30,27 +31,27 @@ Read and follow:
 - `src/package.json`
 - `src/presentation/components/secondary-screens.tsx`
 
-Preserve unrelated local changes. Never edit existing migrations `v1`, `v2`, or `v3` in place.
+Preserve unrelated local changes. Never edit existing migrations `v1`, `v2`, `v3`, or `v4` in place.
 
 ## Current State
 
-- **S5 (No schema downgrade protection):** `EncryptedDatabase::migrate` loops `while version < 3`, so if a database has `user_version > 3` (created by a newer version of `teteloso`), startup succeeds silently and may write incompatible rows or corrupt data. There is also no pre-migration backup snapshot.
+- **S5 (No schema downgrade protection):** `EncryptedDatabase::migrate` loops `while version < LATEST_SCHEMA_VERSION` (`4`), so if a database has `user_version > 4` (created by a newer version of `teteloso`), startup succeeds silently and may write incompatible rows or corrupt data. There is also no pre-migration backup snapshot.
 - **S11 (Missing DB-level constraints on `tasks`):** Unlike `calendar_events`, the `tasks` table in `v1_initial_schema.sql` lacks `CHECK` constraints enforcing title length (1–120), category length (1–60), and description length (≤1000). Date columns are unvalidated `TEXT`.
-- **A10 & S7 (Backup, recovery, and key-protection posture):** The `backups` table and Settings `Backup`/`Privacidade` tabs exist, but there is no working backup creation or recovery workflow. If the OS keyring entry is lost, the encrypted database becomes permanently unrecoverable. On macOS, code signing is optional (`APPLE_DEV_IDENTITY` in `sign-and-run.sh`) and release notarization is unconfigured; on Linux, `linux-native-sync-persistent` includes keyutils with weaker per-process isolation under the same UID.
-- **S12 (No CI or automated dependency auditing):** There is no `.github/workflows/` pipeline and no automated `cargo clippy`, `cargo deny`/`cargo audit`, or `npm audit` enforcement. `openssl-src` and SQLCipher are vendored through `rusqlite`, requiring proactive update monitoring.
+- **A10 & S7 (Backup, recovery, and key-protection posture):** The `backups` table and Settings `Backup`/`Privacidade` tabs exist, but there is no working backup creation or recovery workflow (and Settings → `Backup` currently displays *"Os backups são gerenciados pelo aplicativo desktop"* without an actual flow). If the OS keyring entry is lost, the encrypted database becomes permanently unrecoverable. On macOS, local ad-hoc signing (`signingIdentity: "-"`, `ADR 0005`) is configured for local `.app` builds, while Developer ID signing + notarization remains unconfigured; on Linux, `linux-native-sync-persistent` includes keyutils with weaker per-process isolation under the same UID.
+- **S12 (CI and automated dependency auditing — baseline landed in workflow-hygiene wave):** `.github/workflows/ci.yml`, `.github/dependabot.yml`, and `src-tauri/deny.toml` now enforce Rust/TS/eval checks and advisory scanning. Extend them here with any new backup/migration checks or frontend linting if not yet added.
 
 ## Scope
 
 ### 1. Prevent schema downgrades and protect upgrades (S5)
 
-- Define `const LATEST_SCHEMA_VERSION: i64 = 4;` (or current latest) in `src-tauri/src/infrastructure/persistence/encrypted_sqlite.rs`.
+- Define `const LATEST_SCHEMA_VERSION: i64 = 5;` in `src-tauri/src/infrastructure/persistence/encrypted_sqlite.rs`.
 - Add a dedicated `DatabaseError::UnsupportedSchemaVersion { found: i64, supported: i64 }` variant.
 - Fail closed before running migrations if `version > LATEST_SCHEMA_VERSION`, leaving the database file untouched and surfacing a clear `pt-BR` message instructing the user to update `teteloso`.
 - When opening an on-disk database that needs migration (`0 < version < LATEST_SCHEMA_VERSION`), create an encrypted pre-migration backup snapshot (e.g., `teteloso.pre-v{next}.sqlite3.bak` with `0600` permissions on Unix) before executing the migration transaction. Never create unencrypted copies.
 
-### 2. Add defense-in-depth `CHECK` constraints via migration `v4` (S11)
+### 2. Add defense-in-depth `CHECK` constraints via migration `v5` (S11)
 
-- Add `src-tauri/src/infrastructure/persistence/migrations/v4_task_constraints.sql` (do **not** alter v1–v3).
+- Add `src-tauri/src/infrastructure/persistence/migrations/v5_task_constraints.sql` (do **not** alter `v1`–`v4`).
 - Enforce database-level constraints on `tasks` matching domain rules:
   - `length(trim(title)) BETWEEN 1 AND 120`
   - `length(trim(category)) BETWEEN 1 AND 60`
@@ -73,19 +74,15 @@ Choose and execute the clean local-first design across domain, application, infr
 
 ### 4. Document the security threat model and release-signing posture (S7)
 
-- Add an ADR (e.g., `PLANNING/adr/0004-security-threat-model-and-key-recovery.md`) documenting:
+- Add `PLANNING/adr/0008-security-threat-model-and-key-recovery.md` documenting:
   - In-scope threats (offline disk theft, accidental plaintext writes, WebView XSS → IPC escalation, dev/prod cross-contamination) vs. out-of-scope threats (compromised same-UID local malware/root).
   - Platform keyring behavior: Apple Keychain ACL tied to macOS code signing/notarization, Windows Credential Manager, and Linux `keyring` backend trade-offs (Secret Service vs. kernel keyutils).
-  - Release signing and notarization prerequisites before publishing `v0.1.0` binaries (configuring `signingIdentity` / Apple notarization outside committed secrets).
+  - Release signing and notarization prerequisites before publishing `v0.1.0` binaries (configuring Developer ID `signingIdentity` / Hardened Runtime / Apple notarization outside committed secrets).
 
-### 5. Add CI workflow and dependency auditing (S12)
+### 5. Verify and extend CI workflow and dependency auditing (S12)
 
-- Add `.github/workflows/ci.yml` triggered on `push` to `main` and all `pull_request` events, running:
-  - **Rust job:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, and `cargo deny check advisories` (with a minimal `src-tauri/deny.toml` or `cargo audit` step).
-  - **Frontend job:** `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, and `npm audit --omit=dev --audit-level=moderate`.
-  - **Evals job:** `python3 -m unittest evals.tests.test_brand_svg`.
-- Add `.github/dependabot.yml` (weekly updates for `cargo`, `npm` in `/src`, and `github-actions`) so vendored OpenSSL/SQLCipher (`rusqlite`) and Next.js security patches are surfaced automatically.
-- Review and resolve any uncommitted supply-chain config in `src/package.json` (e.g., `allowScripts`) with explicit user confirmation.
+- Verify the existing `.github/workflows/ci.yml`, `.github/dependabot.yml`, and `src-tauri/deny.toml` cover all new migration/backup tests added in this task.
+- Add a frontend linter step (e.g., ESLint or Biome) to `src/package.json` and `.github/workflows/ci.yml` if not already present.
 
 ## Tests and Verification
 
@@ -93,8 +90,8 @@ Add automated tests covering all new data-safety guarantees:
 
 - **Rust persistence & migration tests:**
   - Opening a database with `user_version = LATEST_SCHEMA_VERSION + 1` returns `Err(DatabaseError::UnsupportedSchemaVersion { .. })` and leaves the file byte-for-byte intact.
-  - Upgrading an existing `v1`, `v2`, and `v3` encrypted database to `v4` preserves all `tasks`, `task_tags`, `task_history`, `calendar_events`, `notifications`, and `backups`, passes `PRAGMA foreign_key_check` and `PRAGMA integrity_check`, and creates an encrypted pre-migration backup snapshot.
-  - Direct SQL inserts violating `v4` `CHECK` constraints (empty title, >120-char title, empty category, >1000-char description, malformed `due_at`) are rejected by SQLite.
+  - Upgrading an existing `v1`, `v2`, `v3`, and `v4` encrypted database to `v5` preserves all `tasks`, `task_tags`, `task_history`, `calendar_events`, `notifications`, `delivered_reminders`, `app_preferences`, and `backups`, passes `PRAGMA foreign_key_check` and `PRAGMA integrity_check`, and creates an encrypted pre-migration backup snapshot.
+  - Direct SQL inserts violating `v5` `CHECK` constraints (empty title, >120-char title, empty category, >1000-char description, malformed `due_at`) are rejected by SQLite.
   - Encrypted backup creation (if Option A is implemented): verify the resulting backup file cannot be opened as plaintext SQLite, opens cleanly with the expected key/passphrase, passes `PRAGMA integrity_check`, has `0600` mode on Unix, and updates `backups` telemetry.
 - **Frontend tests (Vitest):**
   - Verify Settings `Backup` tab reflects real backup status (or explicit unavailable state if Option B is chosen) and displays sanitized `pt-BR` feedback on success/failure.
@@ -116,12 +113,18 @@ Run and report the exact output of:
 ## Completion Criteria
 
 - Databases from newer app versions fail closed without modification.
-- Upgrading from `v1`/`v2`/`v3` to `v4` preserves all user data, enforces `tasks` `CHECK` constraints, passes foreign-key and integrity checks, and writes an encrypted pre-migration snapshot.
+- Upgrading from `v1`–`v4` to `v5` preserves all user data, enforces `tasks` `CHECK` constraints, passes foreign-key and integrity checks, and writes an encrypted pre-migration snapshot.
 - Backup/recovery is either implemented end-to-end with encrypted output and real telemetry or clearly gated in the UI with a tracked follow-up.
-- Threat model and release-signing requirements are documented in an ADR.
-- `.github/workflows/ci.yml` and `.github/dependabot.yml` exist and their local equivalent checks pass.
-- All automated checks pass, or environment-specific blockers (such as missing `cargo-deny` locally) are reported accurately.
+- Threat model and release-signing requirements are documented in `PLANNING/adr/0008-security-threat-model-and-key-recovery.md`.
+- `.github/workflows/ci.yml`, `.github/dependabot.yml`, and `src-tauri/deny.toml` cover all new checks and their local equivalents pass.
+- All automated checks pass, or environment-specific blockers (such as missing `cargo-deny` locally) are reported as `UNVERIFIED`.
+
+## Non-Goals, Stop Conditions & Git Authority
+
+- **Non-Goals:** Do not refactor Tauri command concurrency (`Task 08`), modify existing migrations `v1`–`v4`, or store plaintext backups.
+- **Stop Conditions:** Stop and report if existing user/fixture rows violate proposed `CHECK` constraints without a lossless migration path.
+- **Git Authority:** Do not commit or push unless explicitly requested.
 
 ## Completion Report
 
-Report migrations added, backup/recovery option implemented, ADR path, CI workflow jobs, all commands/tests executed and their results, and any remaining release-signing blockers. Update `PICKUP.md`, `PLANNING/PLAN.md`, and `PLANNING/BACKLOG.md`.
+Report migrations added, backup/recovery option implemented, ADR path, CI updates, all commands/tests executed and their results, and any remaining release-signing blockers. Record results in `evals/scorecards/` using `evals/scorecards/scorecard-template.md` and update `PICKUP.md`, `PLANNING/PLAN.md`, and `PLANNING/BACKLOG.md`.
