@@ -33,7 +33,8 @@ describe("InMemoryDashboardGateway", () => {
     expect(dashboard.totalTasks).toBe(before.totalTasks + 1);
     expect(dashboard.tasks[0].id).toBe(created.id);
     expect(dashboard.categories.find(({ name }) => name === "Segurança")?.count).toBe(1);
-    expect(dashboard.notifications[0].title).toBe("Nova tarefa criada");
+    expect(dashboard.notifications[0].title).toBe("Nova tarefa • Segurança");
+    expect(dashboard.notifications[0].message).toContain("Review logs");
     expect(dashboard.notifications[0].isRead).toBe(false);
   });
 
@@ -112,6 +113,9 @@ describe("InMemoryDashboardGateway", () => {
     expect(await gateway.getRemindersEnabled()).toBe(true);
     await gateway.setRemindersEnabled(false);
     expect(await gateway.getRemindersEnabled()).toBe(false);
+    expect(await gateway.getMinimizeToTray()).toBe(true);
+    await gateway.setMinimizeToTray(false);
+    expect(await gateway.getMinimizeToTray()).toBe(false);
 
     const task = await gateway.createTask({ title: "Finalizar testes", category: "Qualidade" });
     await gateway.updateTaskProgress(task.id, 100);
@@ -125,8 +129,8 @@ describe("InMemoryDashboardGateway", () => {
     await gateway.sendTestNotification();
 
     const notices = (await gateway.getDashboard()).notifications;
-    expect(notices.some(({ title, severity }) => title === "Tarefa concluída: Finalizar testes" && severity === "success")).toBe(true);
-    expect(notices.some(({ title, category }) => title === "Evento agendado: Revisão de release" && category === "Agenda")).toBe(true);
-    expect(notices.some(({ title }) => title === "Notificação de teste")).toBe(true);
+    expect(notices.some(({ title, message, severity }) => title === "Tarefa concluída • Qualidade" && message.includes("Finalizar testes") && severity === "success")).toBe(true);
+    expect(notices.some(({ title, message, category }) => title === "Evento agendado • Trabalho" && message.includes("Revisão de release") && category === "Agenda")).toBe(true);
+    expect(notices.some(({ title }) => title === "Teteloso • Notificações ativas")).toBe(true);
   });
 });

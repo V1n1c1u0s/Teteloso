@@ -187,6 +187,10 @@ test("settings appearance choices persist locally and native integrations are di
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "claro");
   await expect(page.getByRole("button", { name: /iniciar com o sistema/i })).toBeDisabled();
+  const trayToggle = page.getByRole("button", { name: /minimizar para a bandeja/i });
+  await expect(trayToggle).toBeEnabled();
+  await trayToggle.click();
+  await expect(trayToggle).toHaveAttribute("aria-pressed", "false");
   await page.getByRole("button", { name: "Notificações", exact: true }).click();
   const remindersToggle = page.getByRole("button", { name: /lembretes de tarefas e eventos/i });
   await expect(remindersToggle).toBeEnabled();

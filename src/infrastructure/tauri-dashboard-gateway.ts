@@ -55,6 +55,14 @@ export class TauriDashboardGateway implements DashboardGateway {
     await invoke("set_reminders_enabled", { enabled });
   }
 
+  async getMinimizeToTray(): Promise<boolean> {
+    return invoke<boolean>("get_minimize_to_tray");
+  }
+
+  async setMinimizeToTray(enabled: boolean): Promise<void> {
+    await invoke("set_minimize_to_tray", { enabled });
+  }
+
   async sendTestNotification(): Promise<void> {
     await invoke("send_test_notification");
   }

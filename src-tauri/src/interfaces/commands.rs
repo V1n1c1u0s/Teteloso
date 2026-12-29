@@ -179,6 +179,20 @@ pub fn set_reminders_enabled(state: State<'_, AppState>, enabled: bool) -> Resul
 }
 
 #[tauri::command]
+pub fn get_minimize_to_tray(state: State<'_, AppState>) -> Result<bool, String> {
+    SqlitePreferenceRepository::new(state.connection.clone())
+        .get_minimize_to_tray()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn set_minimize_to_tray(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    SqlitePreferenceRepository::new(state.connection.clone())
+        .set_minimize_to_tray(enabled)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub fn send_test_notification<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
@@ -186,8 +200,8 @@ pub fn send_test_notification<R: Runtime>(
     let now = state.now();
     let notification = Notification {
         id: uuid::Uuid::new_v4().to_string(),
-        title: "Notificação de teste".into(),
-        message: "As notificações do Teteloso estão ativas e funcionando.".into(),
+        title: "Teteloso • Notificações ativas".into(),
+        message: "Os alertas nativos do sistema estão prontos para avisar sobre prazos de tarefas, atrasos e lembretes da agenda.".into(),
         category: "Sistema".into(),
         severity: Severity::Info,
         is_read: false,

@@ -6,6 +6,7 @@ import { dashboardSeed } from "@/infrastructure/dashboard-seed";
 export class InMemoryDashboardGateway implements DashboardGateway {
   private snapshot: DashboardDto = structuredClone(dashboardSeed);
   private remindersEnabled = true;
+  private minimizeToTray = true;
   private deliveredReminders = new Set<string>();
 
   async getDashboard(): Promise<DashboardDto> {
@@ -71,8 +72,8 @@ export class InMemoryDashboardGateway implements DashboardGateway {
         : this.snapshot.upcomingTasks,
       notifications: [{
         id: globalThis.crypto?.randomUUID?.() ?? `notice-${Date.now()}-${Math.random()}`,
-        title: "Nova tarefa criada",
-        message: `${task.title} foi adicionada às tarefas.`,
+        title: `Nova tarefa • ${task.category}`,
+        message: `“${task.title}” • Prioridade ${priorityLabel(task.priority)} • Prazo: ${task.dueLabel}.`,
         category: "Tarefas",
         severity: "info",
         isRead: false,
@@ -96,8 +97,8 @@ export class InMemoryDashboardGateway implements DashboardGateway {
     const completionNotice = existing.status !== "completed" && status === "completed"
       ? [{
         id: globalThis.crypto?.randomUUID?.() ?? `notice-${Date.now()}-${Math.random()}`,
-        title: `Tarefa concluída: ${existing.title}`,
-        message: "Parabéns! A tarefa foi concluída.",
+        title: `Tarefa concluída • ${existing.category}`,
+        message: `“${existing.title}” finalizada (100%) • Prioridade ${priorityLabel(existing.priority)}.`,
         category: "Tarefas",
         severity: "success" as const,
         isRead: false,
@@ -155,8 +156,8 @@ export class InMemoryDashboardGateway implements DashboardGateway {
     this.snapshot.events = [...this.snapshot.events, event].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
     this.snapshot.notifications = [{
       id: globalThis.crypto?.randomUUID?.() ?? `notice-${Date.now()}-${Math.random()}`,
-      title: `Evento agendado: ${event.title}`,
-      message: schedule,
+      title: `Evento agendado • ${event.category}`,
+      message: `“${event.title}” em ${schedule}`,
       category: "Agenda",
       severity: "info",
       isRead: false,
@@ -184,13 +185,21 @@ export class InMemoryDashboardGateway implements DashboardGateway {
     this.remindersEnabled = enabled;
   }
 
+  async getMinimizeToTray(): Promise<boolean> {
+    return this.minimizeToTray;
+  }
+
+  async setMinimizeToTray(enabled: boolean): Promise<void> {
+    this.minimizeToTray = enabled;
+  }
+
   async sendTestNotification(): Promise<void> {
     this.snapshot = {
       ...this.snapshot,
       notifications: [{
         id: globalThis.crypto?.randomUUID?.() ?? `notice-${Date.now()}-${Math.random()}`,
-        title: "Notificação de teste",
-        message: "As notificações do Teteloso estão ativas e funcionando.",
+        title: "Teteloso • Notificações ativas",
+        message: "Os alertas nativos do sistema estão prontos para avisar sobre prazos de tarefas, atrasos e lembretes da agenda.",
         category: "Sistema",
         severity: "info",
         isRead: false,
@@ -281,6 +290,10 @@ const statusForMetric: Record<"completedTasks" | "inProgressTasks" | "overdueTas
   inProgressTasks: "in_progress",
   overdueTasks: "overdue",
 };
+
+function priorityLabel(priority: TaskDto["priority"]): string {
+  return priority === "high" ? "Alta" : priority === "low" ? "Baixa" : "Média";
+}
 
 function getTaskStatus(progress: number, dueAt: string): TaskStatus {
   if (progress === 100) return "completed";

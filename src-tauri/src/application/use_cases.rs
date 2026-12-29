@@ -321,17 +321,35 @@ impl<R: CalendarEventRepository> CreateCalendarEvent<R> {
             parse_datetime(&event.ends_at),
         ) {
             (Some(starts), Some(ends)) => format!(
-                "{} às {} – {}.",
+                "“{}” em {} das {} às {}.",
+                event.title,
                 starts.format("%d/%m/%Y"),
                 starts.format("%H:%M"),
                 ends.format("%H:%M")
             ),
-            _ => format!("{} – {}.", event.starts_at, event.ends_at),
+            _ => format!(
+                "“{}” ({} – {}).",
+                event.title, event.starts_at, event.ends_at
+            ),
         };
+        let mut message = schedule_label;
+        if let Some(minutes) = event.reminder_minutes {
+            if minutes == 0 {
+                message.push_str(" Lembrete no horário.");
+            } else {
+                message.push_str(&format!(
+                    " Lembrete {} antes.",
+                    format_duration_pt_br(i64::from(minutes))
+                ));
+            }
+        }
+        if let Some(excerpt) = clip_excerpt(event.description.as_deref(), 90) {
+            message.push_str(&format!(" — {excerpt}"));
+        }
         let notification = Notification {
             id: uuid::Uuid::new_v4().to_string(),
-            title: format!("Evento agendado: {}", event.title),
-            message: schedule_label,
+            title: format!("Evento agendado • {}", event.category),
+            message,
             category: "Agenda".into(),
             severity: Severity::Info,
             is_read: false,
@@ -410,10 +428,25 @@ impl<R: TaskCreationRepository> CreateTask<R> {
         .map_err(|error| ApplicationError::InvalidData(error.to_string()))?
         .with_metadata(input.priority, input.tags)
         .map_err(|error| ApplicationError::InvalidData(error.to_string()))?;
+        let due_label = task
+            .due_at
+            .as_deref()
+            .and_then(parse_datetime)
+            .map(|due| due.format("%d/%m às %H:%M").to_string())
+            .unwrap_or_else(|| "Sem prazo".into());
+        let mut message = format!(
+            "“{}” • Prioridade {} • Prazo: {}.",
+            task.title,
+            priority_label(task.priority),
+            due_label
+        );
+        if let Some(excerpt) = clip_excerpt(task.description.as_deref(), 90) {
+            message.push_str(&format!(" — {excerpt}"));
+        }
         let notification = Notification {
             id: uuid::Uuid::new_v4().to_string(),
-            title: "Nova tarefa criada".into(),
-            message: format!("{} foi adicionada às tarefas.", task.title),
+            title: format!("Nova tarefa • {}", task.category),
+            message,
             category: "Tarefas".into(),
             severity: Severity::Info,
             is_read: false,
@@ -515,10 +548,18 @@ impl<R: TaskRepository> UpdateTaskProgress<R> {
         let emitted = if previous_status != TaskStatus::Completed
             && updated.status == TaskStatus::Completed
         {
+            let mut message = format!(
+                "“{}” finalizada (100%) • Prioridade {}.",
+                updated.title,
+                priority_label(updated.priority)
+            );
+            if let Some(excerpt) = clip_excerpt(updated.description.as_deref(), 90) {
+                message.push_str(&format!(" — {excerpt}"));
+            }
             let notification = Notification {
                 id: uuid::Uuid::new_v4().to_string(),
-                title: format!("Tarefa concluída: {}", updated.title),
-                message: "Parabéns! A tarefa foi concluída.".into(),
+                title: format!("Tarefa concluída • {}", updated.category),
+                message,
                 category: "Tarefas".into(),
                 severity: Severity::Success,
                 is_read: false,
@@ -575,10 +616,29 @@ where
                     self.task_repository.save_task_at(task, &recorded_at)?;
                 }
                 let dedup_key = format!("task-overdue:{}:{}", task.id, due_raw);
+                let overdue_minutes = (now - due_at).num_minutes().max(1);
+                let overdue_hint = if overdue_minutes < 24 * 60 {
+                    format!("há {}", format_duration_pt_br(overdue_minutes))
+                } else {
+                    format!("em {}", due_at.format("%d/%m/%Y às %H:%M"))
+                };
+                let mut message = format!(
+                    "“{}” ({}) venceu {} • Progresso: {}%.",
+                    task.title,
+                    task.category,
+                    overdue_hint,
+                    task.progress.value()
+                );
+                if let Some(excerpt) = clip_excerpt(task.description.as_deref(), 90) {
+                    message.push_str(&format!(" — {excerpt}"));
+                }
                 let notification = Notification {
                     id: uuid::Uuid::new_v4().to_string(),
-                    title: format!("Prazo vencido: {}", task.title),
-                    message: format!("O prazo venceu em {}.", due_at.format("%d/%m/%Y às %H:%M")),
+                    title: format!(
+                        "Tarefa atrasada • Prioridade {}",
+                        priority_label(task.priority)
+                    ),
+                    message,
                     category: "Tarefas".into(),
                     severity: Severity::Error,
                     is_read: false,
@@ -592,10 +652,30 @@ where
                 }
             } else if due_at - now <= Duration::minutes(30) {
                 let dedup_key = format!("task-due-soon:{}:{}", task.id, due_raw);
+                let remaining_mins = (due_at - now).num_minutes();
+                let title = if remaining_mins <= 0 {
+                    format!("Vence agora • Prioridade {}", priority_label(task.priority))
+                } else {
+                    format!(
+                        "Prazo em {} • Prioridade {}",
+                        format_duration_pt_br(remaining_mins),
+                        priority_label(task.priority)
+                    )
+                };
+                let mut message = format!(
+                    "“{}” ({}) vence às {} • Progresso: {}%.",
+                    task.title,
+                    task.category,
+                    due_at.format("%H:%M"),
+                    task.progress.value()
+                );
+                if let Some(excerpt) = clip_excerpt(task.description.as_deref(), 90) {
+                    message.push_str(&format!(" — {excerpt}"));
+                }
                 let notification = Notification {
                     id: uuid::Uuid::new_v4().to_string(),
-                    title: format!("Prazo próximo: {}", task.title),
-                    message: format!("A tarefa vence às {}.", due_at.format("%H:%M")),
+                    title,
+                    message,
                     category: "Tarefas".into(),
                     severity: Severity::Warning,
                     is_read: false,
@@ -627,18 +707,28 @@ where
                     "event-reminder:{}:{}:{}",
                     event.id, event.starts_at, reminder_minutes
                 );
-                let message = if reminder_minutes == 0 {
-                    format!("Começa agora ({}).", starts_at.format("%H:%M"))
+                let mins_until_start = (starts_at - now).num_minutes();
+                let title = if mins_until_start <= 0 {
+                    format!("Começando agora: {}", event.title)
                 } else {
                     format!(
-                        "Começa às {} (lembrete de {} min antes).",
-                        starts_at.format("%H:%M"),
-                        reminder_minutes
+                        "Em {}: {}",
+                        format_duration_pt_br(mins_until_start),
+                        event.title
                     )
                 };
+                let mut message = format!(
+                    "{} • {} – {}.",
+                    event.category,
+                    starts_at.format("%H:%M"),
+                    ends_at.format("%H:%M")
+                );
+                if let Some(excerpt) = clip_excerpt(event.description.as_deref(), 90) {
+                    message.push_str(&format!(" — {excerpt}"));
+                }
                 let notification = Notification {
                     id: uuid::Uuid::new_v4().to_string(),
-                    title: format!("Lembrete: {}", event.title),
+                    title,
                     message,
                     category: "Agenda".into(),
                     severity: Severity::Warning,
@@ -701,6 +791,52 @@ fn parse_datetime(value: &str) -> Option<NaiveDateTime> {
     ]
     .iter()
     .find_map(|format| NaiveDateTime::parse_from_str(value, format).ok())
+}
+
+fn priority_label(priority: TaskPriority) -> &'static str {
+    match priority {
+        TaskPriority::High => "Alta",
+        TaskPriority::Medium => "Média",
+        TaskPriority::Low => "Baixa",
+    }
+}
+
+fn clip_excerpt(value: Option<&str>, max_chars: usize) -> Option<String> {
+    let compact = value?.split_whitespace().collect::<Vec<_>>().join(" ");
+    if compact.is_empty() {
+        return None;
+    }
+    let count = compact.chars().count();
+    if count <= max_chars {
+        Some(compact)
+    } else {
+        let clipped = compact
+            .chars()
+            .take(max_chars.saturating_sub(1))
+            .collect::<String>();
+        Some(format!("{}…", clipped.trim_end()))
+    }
+}
+
+fn format_duration_pt_br(minutes: i64) -> String {
+    if minutes >= 1440 {
+        let days = minutes / 1440;
+        if days == 1 {
+            "1 dia".into()
+        } else {
+            format!("{days} dias")
+        }
+    } else if minutes >= 60 {
+        let hours = minutes / 60;
+        let rem = minutes % 60;
+        if rem == 0 {
+            format!("{hours}h")
+        } else {
+            format!("{hours}h {rem}min")
+        }
+    } else {
+        format!("{} min", minutes.max(1))
+    }
 }
 
 #[cfg(test)]

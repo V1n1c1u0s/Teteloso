@@ -394,25 +394,47 @@ impl SqlitePreferenceRepository {
 
 impl PreferenceRepository for SqlitePreferenceRepository {
     fn get_reminders_enabled(&self) -> Result<bool, ApplicationError> {
+        self.get_bool_preference("reminders_enabled", true)
+    }
+
+    fn set_reminders_enabled(&self, enabled: bool) -> Result<(), ApplicationError> {
+        self.set_bool_preference("reminders_enabled", enabled)
+    }
+
+    fn get_minimize_to_tray(&self) -> Result<bool, ApplicationError> {
+        self.get_bool_preference("minimize_to_tray", true)
+    }
+
+    fn set_minimize_to_tray(&self, enabled: bool) -> Result<(), ApplicationError> {
+        self.set_bool_preference("minimize_to_tray", enabled)
+    }
+}
+
+impl SqlitePreferenceRepository {
+    fn get_bool_preference(&self, key: &str, default: bool) -> Result<bool, ApplicationError> {
         let connection = lock_connection(&self.connection)?;
         let stored: Option<String> = connection
             .query_row(
-                "SELECT value FROM app_preferences WHERE key = 'reminders_enabled'",
-                [],
+                "SELECT value FROM app_preferences WHERE key = ?1",
+                [key],
                 |row| row.get(0),
             )
             .optional()
             .map_err(repository_error)?;
-        Ok(!matches!(stored.as_deref(), Some("false")))
+        Ok(match stored.as_deref() {
+            Some("true") => true,
+            Some("false") => false,
+            _ => default,
+        })
     }
 
-    fn set_reminders_enabled(&self, enabled: bool) -> Result<(), ApplicationError> {
+    fn set_bool_preference(&self, key: &str, value: bool) -> Result<(), ApplicationError> {
         let connection = lock_connection(&self.connection)?;
         connection
             .execute(
-                "INSERT INTO app_preferences (key, value) VALUES ('reminders_enabled', ?1)
+                "INSERT INTO app_preferences (key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                [if enabled { "true" } else { "false" }],
+                rusqlite::params![key, if value { "true" } else { "false" }],
             )
             .map_err(repository_error)?;
         Ok(())
@@ -813,6 +835,12 @@ mod tests {
         pref_repo.set_reminders_enabled(true).unwrap();
         assert!(pref_repo.get_reminders_enabled().unwrap());
 
+        assert!(pref_repo.get_minimize_to_tray().unwrap());
+        pref_repo.set_minimize_to_tray(false).unwrap();
+        assert!(!pref_repo.get_minimize_to_tray().unwrap());
+        pref_repo.set_minimize_to_tray(true).unwrap();
+        assert!(pref_repo.get_minimize_to_tray().unwrap());
+
         let day_one = chrono::NaiveDate::from_ymd_opt(2025, 5, 24)
             .unwrap()
             .and_hms_opt(10, 0, 0)
@@ -862,7 +890,7 @@ mod tests {
                 CalendarEventInput {
                     title: "Daily".into(),
                     category: "Trabalho".into(),
-                    description: None,
+                    description: Some("Alinhamento rápido da sprint".into()),
                     starts_at: "2025-05-24T14:00:00".into(),
                     ends_at: "2025-05-24T15:00:00".into(),
                     reminder_minutes: Some(30),
@@ -875,7 +903,10 @@ mod tests {
             .list_notifications()
             .unwrap()
             .iter()
-            .any(|item| item.title == "Evento agendado: Daily" && item.category == "Agenda"));
+            .any(|item| item.title == "Evento agendado • Trabalho"
+                && item.message.contains("Daily")
+                && item.message.contains("Lembrete 30 min antes")
+                && item.category == "Agenda"));
 
         let check_time = chrono::NaiveDate::from_ymd_opt(2025, 5, 24)
             .unwrap()
@@ -888,15 +919,17 @@ mod tests {
         );
         let first_batch = evaluator.execute_at(check_time).unwrap();
         assert_eq!(first_batch.len(), 3);
-        assert!(first_batch
-            .iter()
-            .any(|n| n.severity == Severity::Error && n.title.contains("Enviar relatório")));
-        assert!(first_batch
-            .iter()
-            .any(|n| n.severity == Severity::Warning && n.title.contains("Revisar código")));
-        assert!(first_batch
-            .iter()
-            .any(|n| n.category == "Agenda" && n.title.contains("Lembrete: Daily")));
+        assert!(first_batch.iter().any(|n| n.severity == Severity::Error
+            && n.title.contains("Tarefa atrasada")
+            && n.message.contains("Enviar relatório")
+            && n.message.contains("Progresso: 0%")));
+        assert!(first_batch.iter().any(|n| n.severity == Severity::Warning
+            && n.title.contains("Prazo em 15 min")
+            && n.message.contains("Revisar código")));
+        assert!(first_batch.iter().any(|n| n.category == "Agenda"
+            && n.title == "Em 25 min: Daily"
+            && n.message.contains("Trabalho • 14:00 – 15:00")
+            && n.message.contains("Alinhamento rápido da sprint")));
 
         // Second run must NOT duplicate notifications, even if the user deletes one.
         notice_repo.delete_notification(&first_batch[0].id).unwrap();
@@ -915,14 +948,16 @@ mod tests {
             .unwrap();
         let rescheduled_batch = evaluator.execute_at(rescheduled_time).unwrap();
         assert_eq!(rescheduled_batch.len(), 1);
-        assert!(rescheduled_batch[0].title.contains("Lembrete: Daily"));
+        assert_eq!(rescheduled_batch[0].title, "Em 29 min: Daily");
 
-        // Completing a task emits a success notification once.
+        // Completing a task emits a success notification once with category and priority details.
         let (_, completed_notice) = UpdateTaskProgress::new(task_repo)
             .execute_at_with_notification("t-soon", 100, &notice_repo, check_time)
             .unwrap();
         let completed_notice = completed_notice.unwrap();
         assert_eq!(completed_notice.severity, Severity::Success);
-        assert!(completed_notice.title.contains("Revisar código"));
+        assert_eq!(completed_notice.title, "Tarefa concluída • Trabalho");
+        assert!(completed_notice.message.contains("Revisar código"));
+        assert!(completed_notice.message.contains("100%"));
     }
 }
