@@ -15,7 +15,7 @@ Respect and maintain the repository's progressive-disclosure layout:
 - `prompts/tasks/` — Scoped, repeatable task briefs and `task-brief-template.md`.
 - `data/raw/` — Unprocessed source assets (e.g., `data/raw/ui/teteloso_interface.png`, `data/raw/brand/brand-mascot-genie-no-flames.jpeg`).
 - `data/processed/` — Processed/derived assets (e.g., `data/processed/brand/brand-mascot-genie.svg`).
-- `src/public/assets/` (currently mirrored with `public/assets/` until Task 08 single-source sync) — Runtime public assets served by Next.js and bundled into Tauri.
+- `public/assets/` — Single committed source of truth for runtime brand SVGs, auto-synced to gitignored `src/public/assets/brand/` via `infra/brand/sync-public-assets.mjs` (`predev`/`prebuild`).
 - `infra/` — Automation scripts, build helpers, and simulation runbooks (`infra/brand/`, `infra/simulation/`).
 - `evals/tests/`, `evals/traces/`, `evals/scorecards/` — Automated verification checks, trace data, and scorecards (`scorecard-template.md`).
 - `DEPENDENCIES.md`, `PICKUP.md`, `PLANNING/PLAN.md`, `PLANNING/BACKLOG.md`, `PLANNING/CHANGELOG.md`, `PLANNING/adr/` — Dependencies, concise session handoff, roadmap, backlog, milestone history, and ADRs.
@@ -35,12 +35,12 @@ Respect and maintain the repository's progressive-disclosure layout:
 
 ## Clean Architecture Guidelines (Dependency Rule)
 1. **Isolated Business Core (Rust Backend — `src-tauri/src/`):**
-   - **Domain:** Pure entities (`Task`, `CalendarEvent`, `Notification`, `SystemStatus`), Value Objects (`TaskStatus`, `TaskPriority`, `ProgressPercentage`, `DueDate`, `Severity`), domain errors, and business rules (e.g., overdue detection, automatic status transition when progress reaches 100%) with zero dependencies on Tauri or SQLite (and removing remaining `serde` derives in Task 08).
-   - **Application (Use Cases):** Explicit use cases defining ports/interfaces (`Traits`) for repositories, preferences, and native system services.
+   - **Domain:** Pure entities (`Task`, `CalendarEvent`, `Notification`), Value Objects (`TaskStatus`, `TaskPriority`, `ProgressPercentage`, `Severity`), UTC `jiff` time helpers (`domain/time.rs`), domain errors, and business rules (dynamic `overdue` derivation, automatic status transition at 100%) with zero dependencies on Tauri, SQLite, or `serde`.
+   - **Application (Use Cases):** Explicit use cases defining ports/interfaces (`Traits`) for repositories, preferences, backups, and native system services, with zero `serde` coupling.
    - **Adapters / Infrastructure:**
-     - Local-first persistence in **encrypted SQLite** (`rusqlite` with `bundled-sqlcipher-vendored-openssl`) featuring versioned migrations (`v1`–`v4+`), OS keyring key provisioning, and strict debug/release/test isolation (`ADR 0004`).
+     - Local-first persistence in **encrypted SQLite** (`rusqlite` with `bundled-sqlcipher-vendored-openssl`) featuring versioned migrations (`v1`–`v6`), fail-closed downgrade guards, encrypted pre-migration snapshots, passphrase-protected `sqlcipher_export` backups, `parking_lot::Mutex` locking, cached `PRAGMA quick_check`, OS keyring key provisioning, and strict debug/release/test isolation (`ADR 0004`, `ADR 0009`, `ADR 0010`).
      - Native system telemetry, macOS `UNUserNotificationCenter` delivery (`ADR 0005`), and Menu Bar background lifecycle (`ADR 0006`).
-     - Thin Tauri commands (`#[tauri::command]`) acting strictly as input/output adapters (DTO mapping and delegation to Use Cases).
+     - Thin async Tauri commands (`#[tauri::command]`) offloading DB work via `spawn_blocking`, mapping wire DTOs/errors (`CommandErrorDto`) and delegating to Use Cases.
 
 2. **Decoupled Frontend (Next.js + TypeScript — `src/`):**
    - **Domain / Contracts:** TypeScript interfaces mirroring Tauri DTO contracts and WebKit-safe date/time helpers (`src/domain/date-time.ts`, `ADR 0007`).

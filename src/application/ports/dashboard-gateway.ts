@@ -1,7 +1,25 @@
-import type { BackupRecordDto, CalendarEventDto, CalendarEventInput, CreateTaskInput, DashboardDto, TaskDto, UpdateTaskInput } from "@/domain/dashboard-dto";
+import type {
+  BackupRecordDto,
+  CalendarEventDto,
+  CalendarEventInput,
+  CalendarRangeQuery,
+  CreateTaskInput,
+  DashboardDto,
+  NotificationListQuery,
+  NotificationPageDto,
+  ReportsSummaryDto,
+  TaskDto,
+  TaskListQuery,
+  TaskPageDto,
+  UpdateTaskInput,
+} from "@/domain/dashboard-dto";
 
 export interface DashboardGateway {
   getDashboard(): Promise<DashboardDto>;
+  listTasks(query?: TaskListQuery): Promise<TaskPageDto>;
+  listCalendarEvents(query?: CalendarRangeQuery): Promise<CalendarEventDto[]>;
+  listNotifications(query?: NotificationListQuery): Promise<NotificationPageDto>;
+  getReportsSummary(days?: number): Promise<ReportsSummaryDto>;
   markAllNotificationsRead(): Promise<void>;
   markNotificationRead(notificationId: string): Promise<void>;
   deleteNotification(notificationId: string): Promise<void>;

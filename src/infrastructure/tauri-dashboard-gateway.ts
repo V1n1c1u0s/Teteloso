@@ -3,9 +3,15 @@ import type {
   BackupRecordDto,
   CalendarEventDto,
   CalendarEventInput,
+  CalendarRangeQuery,
   CreateTaskInput,
   DashboardDto,
+  NotificationListQuery,
+  NotificationPageDto,
+  ReportsSummaryDto,
   TaskDto,
+  TaskListQuery,
+  TaskPageDto,
   UpdateTaskInput,
 } from "@/domain/dashboard-dto";
 import type { DashboardGateway } from "@/application/ports/dashboard-gateway";
@@ -84,6 +90,22 @@ export async function openExternalUrl(url: string): Promise<void> {
 export class TauriDashboardGateway implements DashboardGateway {
   async getDashboard(): Promise<DashboardDto> {
     return invokeCommand<DashboardDto>("get_dashboard");
+  }
+
+  async listTasks(query?: TaskListQuery): Promise<TaskPageDto> {
+    return invokeCommand<TaskPageDto>("list_tasks", { query });
+  }
+
+  async listCalendarEvents(query?: CalendarRangeQuery): Promise<CalendarEventDto[]> {
+    return invokeCommand<CalendarEventDto[]>("list_calendar_events", { query });
+  }
+
+  async listNotifications(query?: NotificationListQuery): Promise<NotificationPageDto> {
+    return invokeCommand<NotificationPageDto>("list_notifications", { query });
+  }
+
+  async getReportsSummary(days?: number): Promise<ReportsSummaryDto> {
+    return invokeCommand<ReportsSummaryDto>("get_reports_summary", { days });
   }
 
   async markAllNotificationsRead(): Promise<void> {

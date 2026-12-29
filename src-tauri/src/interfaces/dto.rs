@@ -1,18 +1,105 @@
-use chrono::{Duration, Local, NaiveDateTime};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     application::{
         ports::ApplicationError,
-        use_cases::{DashboardSnapshot, PerformancePoint},
+        use_cases::{
+            DashboardSnapshot, EventRangeFilter, NotificationListFilter, NotificationPage,
+            PerformancePoint, ReportsSummary, TaskListFilter, TaskPage,
+        },
     },
     domain::{
         calendar_event::CalendarEvent,
         notification::Severity,
         task::{Task, TaskPriority, TaskStatus},
+        time::{
+            add_days, format_local_dmy_hm, format_local_hm, local_date_from_utc, now_utc,
+            parse_timestamp_utc,
+        },
         value_objects::DomainError,
     },
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatusDto {
+    NotStarted,
+    InProgress,
+    Completed,
+    Overdue,
+}
+
+impl From<TaskStatus> for TaskStatusDto {
+    fn from(status: TaskStatus) -> Self {
+        match status {
+            TaskStatus::NotStarted => Self::NotStarted,
+            TaskStatus::InProgress => Self::InProgress,
+            TaskStatus::Completed => Self::Completed,
+            TaskStatus::Overdue => Self::Overdue,
+        }
+    }
+}
+
+impl From<TaskStatusDto> for TaskStatus {
+    fn from(status: TaskStatusDto) -> Self {
+        match status {
+            TaskStatusDto::NotStarted => Self::NotStarted,
+            TaskStatusDto::InProgress => Self::InProgress,
+            TaskStatusDto::Completed => Self::Completed,
+            TaskStatusDto::Overdue => Self::Overdue,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskPriorityDto {
+    High,
+    #[default]
+    Medium,
+    Low,
+}
+
+impl From<TaskPriority> for TaskPriorityDto {
+    fn from(priority: TaskPriority) -> Self {
+        match priority {
+            TaskPriority::High => Self::High,
+            TaskPriority::Medium => Self::Medium,
+            TaskPriority::Low => Self::Low,
+        }
+    }
+}
+
+impl From<TaskPriorityDto> for TaskPriority {
+    fn from(priority: TaskPriorityDto) -> Self {
+        match priority {
+            TaskPriorityDto::High => Self::High,
+            TaskPriorityDto::Medium => Self::Medium,
+            TaskPriorityDto::Low => Self::Low,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeverityDto {
+    Success,
+    Info,
+    Warning,
+    Error,
+}
+
+impl From<Severity> for SeverityDto {
+    fn from(severity: Severity) -> Self {
+        match severity {
+            Severity::Success => Self::Success,
+            Severity::Info => Self::Info,
+            Severity::Warning => Self::Warning,
+            Severity::Error => Self::Error,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,15 +152,15 @@ impl CommandErrorDto {
             },
             DomainError::InvalidTaskTitle => Self {
                 code: "INVALID_TASK_TITLE",
-                message: "Informe um título com até 120 caracteres.".into(),
+                message: "Informe um título para a tarefa com até 120 caracteres.".into(),
             },
             DomainError::InvalidTaskCategory => Self {
                 code: "INVALID_TASK_CATEGORY",
-                message: "Informe uma categoria com até 60 caracteres.".into(),
+                message: "Informe uma categoria para a tarefa com até 60 caracteres.".into(),
             },
             DomainError::InvalidTaskDescription => Self {
                 code: "INVALID_TASK_DESCRIPTION",
-                message: "A descrição deve ter no máximo 1000 caracteres.".into(),
+                message: "A descrição da tarefa deve ter no máximo 1000 caracteres.".into(),
             },
             DomainError::InvalidDueDate => Self {
                 code: "INVALID_DUE_DATE",
@@ -82,6 +169,18 @@ impl CommandErrorDto {
             DomainError::InvalidTaskTags => Self {
                 code: "INVALID_TASK_TAGS",
                 message: "Use até 10 tags únicas com no máximo 40 caracteres cada.".into(),
+            },
+            DomainError::InvalidEventTitle => Self {
+                code: "INVALID_EVENT_TITLE",
+                message: "Informe um título para o evento com até 120 caracteres.".into(),
+            },
+            DomainError::InvalidEventCategory => Self {
+                code: "INVALID_EVENT_CATEGORY",
+                message: "Informe uma categoria para o evento com até 60 caracteres.".into(),
+            },
+            DomainError::InvalidEventDescription => Self {
+                code: "INVALID_EVENT_DESCRIPTION",
+                message: "A descrição do evento deve ter no máximo 1000 caracteres.".into(),
             },
             DomainError::InvalidEventSchedule => Self {
                 code: "INVALID_EVENT_SCHEDULE",
@@ -124,10 +223,10 @@ pub struct TaskDto {
     pub category: String,
     pub description: Option<String>,
     pub progress: u8,
-    pub status: TaskStatus,
+    pub status: TaskStatusDto,
     pub due_label: String,
     pub due_at: String,
-    pub priority: TaskPriority,
+    pub priority: TaskPriorityDto,
     pub tags: Vec<String>,
 }
 
@@ -139,7 +238,7 @@ pub struct CreateTaskRequestDto {
     pub category: String,
     pub due_at: Option<String>,
     #[serde(default)]
-    pub priority: TaskPriority,
+    pub priority: TaskPriorityDto,
     #[serde(default)]
     pub tags: Vec<String>,
 }
@@ -151,8 +250,50 @@ impl From<CreateTaskRequestDto> for crate::application::use_cases::CreateTaskInp
             description: request.description,
             category: request.category,
             due_at: request.due_at,
-            priority: request.priority,
+            priority: request.priority.into(),
             tags: request.tags,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskListQueryDto {
+    pub status: Option<TaskStatusDto>,
+    pub category: Option<String>,
+    pub search: Option<String>,
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
+}
+
+impl From<TaskListQueryDto> for TaskListFilter {
+    fn from(query: TaskListQueryDto) -> Self {
+        Self {
+            status: query.status.map(Into::into),
+            category: query.category,
+            search: query.search,
+            limit: query.limit,
+            offset: query.offset,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskPageDto {
+    pub items: Vec<TaskDto>,
+    pub total: usize,
+}
+
+impl TaskPageDto {
+    pub fn from_page_at(page: TaskPage, now: Timestamp) -> Self {
+        Self {
+            items: page
+                .items
+                .into_iter()
+                .map(|task| task_to_dto(task, now))
+                .collect(),
+            total: page.total,
         }
     }
 }
@@ -164,9 +305,62 @@ pub struct NotificationDto {
     pub title: String,
     pub message: String,
     pub category: String,
-    pub severity: Severity,
+    pub severity: SeverityDto,
     pub is_read: bool,
     pub created_at: String,
+}
+
+impl From<crate::domain::notification::Notification> for NotificationDto {
+    fn from(notification: crate::domain::notification::Notification) -> Self {
+        Self {
+            id: notification.id,
+            title: notification.title,
+            message: notification.message,
+            category: notification.category,
+            severity: notification.severity.into(),
+            is_read: notification.is_read,
+            created_at: notification.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationListQueryDto {
+    #[serde(default)]
+    pub unread_only: bool,
+    pub category: Option<String>,
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
+}
+
+impl From<NotificationListQueryDto> for NotificationListFilter {
+    fn from(query: NotificationListQueryDto) -> Self {
+        Self {
+            unread_only: query.unread_only,
+            category: query.category,
+            limit: query.limit,
+            offset: query.offset,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationPageDto {
+    pub items: Vec<NotificationDto>,
+    pub total: usize,
+    pub unread_count: usize,
+}
+
+impl From<NotificationPage> for NotificationPageDto {
+    fn from(page: NotificationPage) -> Self {
+        Self {
+            items: page.items.into_iter().map(NotificationDto::from).collect(),
+            total: page.total,
+            unread_count: page.unread_count,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -191,6 +385,22 @@ impl From<CalendarEvent> for CalendarEventDto {
             starts_at: event.starts_at,
             ends_at: event.ends_at,
             reminder_minutes: event.reminder_minutes,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarRangeQueryDto {
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+impl From<CalendarRangeQueryDto> for EventRangeFilter {
+    fn from(query: CalendarRangeQueryDto) -> Self {
+        Self {
+            from: query.from,
+            to: query.to,
         }
     }
 }
@@ -229,6 +439,26 @@ pub struct CategoryMetricDto {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PerformancePointDto {
+    pub date: String,
+    pub completed: usize,
+    pub in_progress: usize,
+    pub overdue: usize,
+}
+
+impl From<PerformancePoint> for PerformancePointDto {
+    fn from(point: PerformancePoint) -> Self {
+        Self {
+            date: point.date,
+            completed: point.completed,
+            in_progress: point.in_progress,
+            overdue: point.overdue,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SystemHealthDto {
     pub database_status: String,
     pub last_backup: Option<String>,
@@ -245,15 +475,59 @@ pub struct BackupRecordDto {
 }
 
 impl BackupRecordDto {
-    pub fn from_record_at(
-        record: crate::application::ports::BackupRecord,
-        now: NaiveDateTime,
-    ) -> Self {
+    pub fn from_record_at(record: crate::application::ports::BackupRecord, now: Timestamp) -> Self {
         Self {
             id: record.id,
             completed_at: format_timestamp(&record.completed_at, now),
             status: record.status,
             file_name: record.file_name,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportsSummaryDto {
+    pub total_tasks: usize,
+    pub completed_tasks: usize,
+    pub in_progress_tasks: usize,
+    pub overdue_tasks: usize,
+    pub completion_rate: f64,
+    pub categories: Vec<CategoryMetricDto>,
+    pub history: Vec<PerformancePointDto>,
+    pub recent_notifications: Vec<NotificationDto>,
+}
+
+const CATEGORY_COLORS: [&str; 5] = ["#1488ef", "#0878d2", "#05cbd1", "#9adf65", "#f6bd4c"];
+
+impl From<ReportsSummary> for ReportsSummaryDto {
+    fn from(summary: ReportsSummary) -> Self {
+        Self {
+            total_tasks: summary.total_tasks,
+            completed_tasks: summary.completed_tasks,
+            in_progress_tasks: summary.in_progress_tasks,
+            overdue_tasks: summary.overdue_tasks,
+            completion_rate: summary.completion_rate,
+            categories: summary
+                .categories
+                .into_iter()
+                .enumerate()
+                .map(|(index, category)| CategoryMetricDto {
+                    name: category.name,
+                    count: category.count,
+                    color: CATEGORY_COLORS[index % CATEGORY_COLORS.len()].into(),
+                })
+                .collect(),
+            history: summary
+                .history
+                .into_iter()
+                .map(PerformancePointDto::from)
+                .collect(),
+            recent_notifications: summary
+                .recent_notifications
+                .into_iter()
+                .map(NotificationDto::from)
+                .collect(),
         }
     }
 }
@@ -274,13 +548,12 @@ pub struct DashboardDto {
     pub notifications: Vec<NotificationDto>,
     pub upcoming_tasks: Vec<TaskDto>,
     pub events: Vec<CalendarEventDto>,
-    pub history: Vec<PerformancePoint>,
+    pub history: Vec<PerformancePointDto>,
     pub system_health: SystemHealthDto,
 }
 
 impl DashboardDto {
-    pub fn from_snapshot_at(snapshot: DashboardSnapshot, now: NaiveDateTime) -> Self {
-        const COLORS: [&str; 5] = ["#1488ef", "#0878d2", "#05cbd1", "#9adf65", "#f6bd4c"];
+    pub fn from_snapshot_at(snapshot: DashboardSnapshot, now: Timestamp) -> Self {
         Self {
             total_tasks: snapshot.total_tasks,
             completed_tasks: snapshot.completed_tasks,
@@ -302,21 +575,13 @@ impl DashboardDto {
                 .map(|(index, category)| CategoryMetricDto {
                     name: category.name,
                     count: category.count,
-                    color: COLORS[index % COLORS.len()].into(),
+                    color: CATEGORY_COLORS[index % CATEGORY_COLORS.len()].into(),
                 })
                 .collect(),
             notifications: snapshot
                 .notifications
                 .into_iter()
-                .map(|notification| NotificationDto {
-                    id: notification.id,
-                    title: notification.title,
-                    message: notification.message,
-                    category: notification.category,
-                    severity: notification.severity,
-                    is_read: notification.is_read,
-                    created_at: notification.created_at,
-                })
+                .map(NotificationDto::from)
                 .collect(),
             upcoming_tasks: snapshot
                 .upcoming_tasks
@@ -328,7 +593,11 @@ impl DashboardDto {
                 .into_iter()
                 .map(CalendarEventDto::from)
                 .collect(),
-            history: snapshot.history,
+            history: snapshot
+                .history
+                .into_iter()
+                .map(PerformancePointDto::from)
+                .collect(),
             system_health: SystemHealthDto {
                 database_status: snapshot.system_health.database_status,
                 last_backup: snapshot
@@ -343,11 +612,12 @@ impl DashboardDto {
 
 impl From<DashboardSnapshot> for DashboardDto {
     fn from(snapshot: DashboardSnapshot) -> Self {
-        Self::from_snapshot_at(snapshot, Local::now().naive_local())
+        Self::from_snapshot_at(snapshot, now_utc())
     }
 }
 
-pub fn task_to_dto(task: Task, now: NaiveDateTime) -> TaskDto {
+pub fn task_to_dto(task: Task, now: Timestamp) -> TaskDto {
+    let status = task.effective_status_at(now);
     let due_at = task.due_at.unwrap_or_default();
     TaskDto {
         id: task.id,
@@ -355,69 +625,60 @@ pub fn task_to_dto(task: Task, now: NaiveDateTime) -> TaskDto {
         category: task.category,
         description: task.description,
         progress: task.progress.value(),
-        status: task.status,
-        due_label: format_due_label(&due_at, task.status, now),
+        status: status.into(),
+        due_label: format_due_label(&due_at, status, now),
         due_at,
-        priority: task.priority,
+        priority: task.priority.into(),
         tags: task.tags,
     }
 }
 
-fn format_due_label(value: &str, status: TaskStatus, now: NaiveDateTime) -> String {
+fn format_due_label(value: &str, status: TaskStatus, now: Timestamp) -> String {
     if status == TaskStatus::Completed {
         return "Concluída".into();
     }
-    let Some(due_at) = parse_datetime(value) else {
+    let Some(due_at) = parse_timestamp_utc(value) else {
         return "Sem prazo".into();
     };
     if status == TaskStatus::Overdue || due_at < now {
         return "Atrasada".into();
     }
-    if due_at.date() == now.date() {
-        return format!("Hoje {}", due_at.format("%H:%M"));
+    let due_date = local_date_from_utc(due_at);
+    let today = local_date_from_utc(now);
+    let tomorrow = local_date_from_utc(add_days(now, 1));
+    if due_date == today {
+        return format!("Hoje {}", format_local_hm(due_at));
     }
-    if due_at.date() == (now + Duration::days(1)).date() {
-        return format!("Amanhã {}", due_at.format("%H:%M"));
+    if due_date == tomorrow {
+        return format!("Amanhã {}", format_local_hm(due_at));
     }
-    due_at.format("%d/%m/%Y %H:%M").to_string()
+    format_local_dmy_hm(due_at)
 }
 
-fn format_timestamp(value: &str, now: NaiveDateTime) -> String {
-    let Some(timestamp) = parse_datetime(value) else {
+fn format_timestamp(value: &str, now: Timestamp) -> String {
+    let Some(timestamp) = parse_timestamp_utc(value) else {
         return value.to_owned();
     };
-    if timestamp.date() == now.date() {
-        return format!("Hoje {}", timestamp.format("%H:%M"));
+    let ts_date = local_date_from_utc(timestamp);
+    let today = local_date_from_utc(now);
+    let yesterday = local_date_from_utc(add_days(now, -1));
+    if ts_date == today {
+        return format!("Hoje {}", format_local_hm(timestamp));
     }
-    if timestamp.date() == (now - Duration::days(1)).date() {
-        return format!("Ontem {}", timestamp.format("%H:%M"));
+    if ts_date == yesterday {
+        return format!("Ontem {}", format_local_hm(timestamp));
     }
-    timestamp.format("%d/%m/%Y %H:%M").to_string()
-}
-
-fn parse_datetime(value: &str) -> Option<NaiveDateTime> {
-    [
-        "%Y-%m-%dT%H:%M:%S%.f",
-        "%Y-%m-%d %H:%M:%S%.f",
-        "%Y-%m-%dT%H:%M",
-        "%Y-%m-%d %H:%M",
-    ]
-    .iter()
-    .find_map(|format| NaiveDateTime::parse_from_str(value, format).ok())
+    format_local_dmy_hm(timestamp)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{format_due_label, format_timestamp};
-    use crate::domain::task::TaskStatus;
-    use chrono::NaiveDate;
+    use crate::domain::{task::TaskStatus, time::parse_timestamp_utc};
 
     #[test]
     fn formats_due_dates_for_the_dashboard_in_portuguese() {
-        let now = NaiveDate::from_ymd_opt(2026, 12, 14)
-            .unwrap()
-            .and_hms_opt(10, 0, 0)
-            .unwrap();
+        let now = parse_timestamp_utc("2026-12-14T10:00:00").unwrap();
         assert_eq!(
             format_due_label("2026-12-14T14:30:00", TaskStatus::InProgress, now),
             "Hoje 14:30"
@@ -459,9 +720,9 @@ mod tests {
                 title: "Backup".into(),
                 message: "Concluído".into(),
                 category: "Sistema".into(),
-                severity: crate::domain::notification::Severity::Success,
+                severity: super::SeverityDto::Success,
                 is_read: false,
-                created_at: "2026-12-14 10:00:00".into(),
+                created_at: "2026-12-14T10:00:00Z".into(),
             }],
             upcoming_tasks: Vec::new(),
             events: Vec::new(),
@@ -479,7 +740,7 @@ mod tests {
         assert_eq!(payload["notifications"][0]["isRead"], false);
         assert_eq!(
             payload["notifications"][0]["createdAt"],
-            "2026-12-14 10:00:00"
+            "2026-12-14T10:00:00Z"
         );
         assert_eq!(payload["systemHealth"]["databaseStatus"], "available");
         assert!(payload.get("total_tasks").is_none());
@@ -517,13 +778,21 @@ mod tests {
     }
 
     #[test]
-    fn maps_domain_validation_and_permission_errors_to_stable_codes() {
+    fn maps_domain_validation_event_and_permission_errors_to_stable_codes() {
         let title_err = super::CommandErrorDto::from_application_error(
             crate::application::ports::ApplicationError::Validation(
                 crate::domain::value_objects::DomainError::InvalidTaskTitle,
             ),
         );
         assert_eq!(title_err.code, "INVALID_TASK_TITLE");
+
+        let event_err = super::CommandErrorDto::from_application_error(
+            crate::application::ports::ApplicationError::Validation(
+                crate::domain::value_objects::DomainError::InvalidEventTitle,
+            ),
+        );
+        assert_eq!(event_err.code, "INVALID_EVENT_TITLE");
+        assert!(event_err.message.contains("evento"));
 
         let permission_err = super::CommandErrorDto::from_application_error(
             crate::application::ports::ApplicationError::NotificationPermissionDenied,

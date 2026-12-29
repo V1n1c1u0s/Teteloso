@@ -11,12 +11,12 @@ use std::{
 };
 
 use application::ports::PreferenceRepository;
-use chrono::{Local, NaiveDateTime};
+use domain::time::{now_utc, parse_timestamp_utc};
 use infrastructure::{
-    persistence::{encrypted_sqlite::EncryptedDatabase, repositories::SqlitePreferenceRepository},
-    security::database_key::DatabaseKeyProvider,
+    persistence::encrypted_sqlite::EncryptedDatabase, security::database_key::DatabaseKeyProvider,
 };
 use interfaces::state::AppState;
+use jiff::Timestamp;
 use tauri::{
     image::Image,
     menu::{MenuBuilder, MenuItem, PredefinedMenuItem},
@@ -106,10 +106,8 @@ pub fn run() {
 
             #[cfg(debug_assertions)]
             if seed_requested {
-                let now = test_clock.unwrap_or_else(|| Local::now().naive_local());
-                let mut connection = shared_connection
-                    .lock()
-                    .map_err(|_| std::io::Error::other("test database lock is unavailable"))?;
+                let now = test_clock.unwrap_or_else(now_utc);
+                let mut connection = shared_connection.lock();
                 infrastructure::persistence::simulation_seed::seed_simulation_data(
                     &mut connection,
                     now,
@@ -121,6 +119,7 @@ pub fn run() {
             } else {
                 AppState::new(shared_connection, backups_dir)
             };
+            state.prime_health_cache();
             let scheduler_state = state.clone();
             let scheduler_app = app.handle().clone();
             let run_background_scheduler = requested_profile.is_none();
@@ -163,10 +162,10 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();
                 if !state.is_exit_requested() {
-                    let minimize_to_tray =
-                        SqlitePreferenceRepository::new(state.connection.clone())
-                            .get_minimize_to_tray()
-                            .unwrap_or(true);
+                    let minimize_to_tray = state
+                        .preference_repository()
+                        .get_minimize_to_tray()
+                        .unwrap_or(true);
                     if minimize_to_tray {
                         api.prevent_close();
                         let _ = window.hide();
@@ -176,6 +175,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             interfaces::commands::get_dashboard,
+            interfaces::commands::list_tasks,
+            interfaces::commands::list_calendar_events,
+            interfaces::commands::list_notifications,
+            interfaces::commands::get_reports_summary,
             interfaces::commands::create_calendar_event,
             interfaces::commands::update_calendar_event,
             interfaces::commands::delete_calendar_event,
@@ -240,7 +243,8 @@ fn should_terminate_app<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     if state.is_exit_requested() {
         return true;
     }
-    let minimize_to_tray = SqlitePreferenceRepository::new(state.connection.clone())
+    let minimize_to_tray = state
+        .preference_repository()
         .get_minimize_to_tray()
         .unwrap_or(true);
     if minimize_to_tray {
@@ -443,14 +447,13 @@ pub(crate) fn is_allowed_navigation_url(url: &tauri::Url, allow_dev_origin: bool
     }
 }
 
-fn read_test_clock() -> Result<NaiveDateTime, std::io::Error> {
+fn read_test_clock() -> Result<Timestamp, std::io::Error> {
     let Some(value) = env::var("TETELOSO_TEST_CLOCK").ok() else {
-        return Ok(Local::now().naive_local());
+        return Ok(now_utc());
     };
-    ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S"]
-        .iter()
-        .find_map(|format| NaiveDateTime::parse_from_str(&value, format).ok())
-        .ok_or_else(|| std::io::Error::other("TETELOSO_TEST_CLOCK must be an ISO local date-time"))
+    parse_timestamp_utc(&value).ok_or_else(|| {
+        std::io::Error::other("TETELOSO_TEST_CLOCK must be an ISO/RFC 3339 date-time")
+    })
 }
 
 #[cfg(debug_assertions)]
@@ -679,7 +682,7 @@ mod test_profile_tests {
             [],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         ).unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
         assert!(
             counts.0 >= 42 && counts.1 >= 16 && counts.2 >= 8 && counts.3 >= 42,
             "test profile is missing seeded records: {counts:?}"

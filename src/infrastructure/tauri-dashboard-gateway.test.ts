@@ -65,4 +65,31 @@ describe("TauriDashboardGateway sanitized error handling", () => {
       );
     });
   });
+
+  it("invokes split screen commands with typed query parameters", async () => {
+    invokeMock.mockResolvedValueOnce({ items: [], total: 0 });
+    invokeMock.mockResolvedValueOnce([]);
+    invokeMock.mockResolvedValueOnce({ items: [], total: 0, unreadCount: 0 });
+    invokeMock.mockResolvedValueOnce({
+      totalTasks: 0,
+      completedTasks: 0,
+      inProgressTasks: 0,
+      overdueTasks: 0,
+      completionRate: 0,
+      categories: [],
+      history: [],
+      recentNotifications: [],
+    });
+
+    const gateway = new TauriDashboardGateway();
+    await gateway.listTasks({ status: "overdue", limit: 10, offset: 0 });
+    await gateway.listCalendarEvents({ from: "2026-12-01T00:00:00Z", to: "2026-12-31T23:59:59Z" });
+    await gateway.listNotifications({ unreadOnly: true, limit: 20 });
+    await gateway.getReportsSummary(14);
+
+    expect(invokeMock).toHaveBeenCalledWith("list_tasks", { query: { status: "overdue", limit: 10, offset: 0 } });
+    expect(invokeMock).toHaveBeenCalledWith("list_calendar_events", { query: { from: "2026-12-01T00:00:00Z", to: "2026-12-31T23:59:59Z" } });
+    expect(invokeMock).toHaveBeenCalledWith("list_notifications", { query: { unreadOnly: true, limit: 20 } });
+    expect(invokeMock).toHaveBeenCalledWith("get_reports_summary", { days: 14 });
+  });
 });

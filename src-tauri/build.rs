@@ -1,5 +1,9 @@
 const APP_COMMANDS: &[&str] = &[
     "get_dashboard",
+    "list_tasks",
+    "list_calendar_events",
+    "list_notifications",
+    "get_reports_summary",
     "create_calendar_event",
     "update_calendar_event",
     "delete_calendar_event",

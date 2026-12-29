@@ -19,6 +19,7 @@ for (const [name, route, title] of referenceRoutes) {
     await page.goto(route);
     await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
     await expect(page.locator(".sidebar")).toBeVisible();
+    await expect(page.getByTestId("demo-mode-banner")).toBeVisible();
     await expect(page.locator(".system-status")).toBeVisible();
     if (name === "dashboard") {
       await expect(page.locator(".kpi-grid")).toBeVisible();

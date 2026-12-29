@@ -1,8 +1,13 @@
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
 };
 
+use parking_lot::{Mutex, MutexGuard};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::{
@@ -15,10 +20,25 @@ use crate::{
         calendar_event::CalendarEvent,
         notification::{Notification, Severity},
         task::{Task, TaskPriority, TaskStatus},
+        time::{format_utc_rfc3339, now_utc},
         value_objects::ProgressPercentage,
     },
     infrastructure::persistence::encrypted_sqlite::export_encrypted_sqlite_snapshot,
 };
+
+const HEALTH_CACHE_TTL: Duration = Duration::from_secs(300);
+
+#[derive(Clone, Default)]
+pub struct HealthCheckCache {
+    cached: Arc<Mutex<Option<(Instant, bool)>>>,
+    quick_check_runs: Arc<AtomicUsize>,
+}
+
+impl HealthCheckCache {
+    pub fn quick_check_runs(&self) -> usize {
+        self.quick_check_runs.load(Ordering::SeqCst)
+    }
+}
 
 #[derive(Clone)]
 pub struct SqliteTaskRepository {
@@ -110,13 +130,7 @@ impl TaskRepository for SqliteTaskRepository {
     }
 
     fn save_task(&self, task: &Task) -> Result<(), ApplicationError> {
-        self.save_task_at(
-            task,
-            &chrono::Local::now()
-                .naive_local()
-                .format("%Y-%m-%d %H:%M:%S")
-                .to_string(),
-        )
+        self.save_task_at(task, &format_utc_rfc3339(now_utc()))
     }
 
     fn save_task_at(&self, task: &Task, recorded_at: &str) -> Result<(), ApplicationError> {
@@ -124,7 +138,7 @@ impl TaskRepository for SqliteTaskRepository {
         let transaction = connection.transaction().map_err(repository_error)?;
         let changed = transaction.execute(
             "UPDATE tasks SET title = ?1, description = ?2, category = ?3, progress = ?4, status = ?5, due_at = ?6, priority = ?7, updated_at = ?8 WHERE id = ?9",
-            rusqlite::params![task.title, task.description, task.category, task.progress.value(), task_status_value(task.status), task.due_at, task_priority_value(task.priority), recorded_at, task.id],
+            rusqlite::params![task.title, task.description, task.category, task.progress.value(), task_status_value(task.persisted_status()), task.due_at, task_priority_value(task.priority), recorded_at, task.id],
         ).map_err(repository_error)?;
         if changed == 0 {
             return Err(ApplicationError::NotFound);
@@ -228,7 +242,7 @@ impl TaskCreationRepository for SqliteTaskRepository {
         let transaction = connection.transaction().map_err(repository_error)?;
         transaction.execute(
             "INSERT INTO tasks (id, title, description, category, progress, status, due_at, priority, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
-            rusqlite::params![task.id, task.title, task.description, task.category, task.progress.value(), task_status_value(task.status), task.due_at, task_priority_value(task.priority), notification.created_at],
+            rusqlite::params![task.id, task.title, task.description, task.category, task.progress.value(), task_status_value(task.persisted_status()), task.due_at, task_priority_value(task.priority), notification.created_at],
         ).map_err(repository_error)?;
         for tag in &task.tags {
             transaction
@@ -448,21 +462,46 @@ impl SqlitePreferenceRepository {
 #[derive(Clone)]
 pub struct SqliteSystemHealthProvider {
     connection: Arc<Mutex<Connection>>,
+    cache: HealthCheckCache,
 }
 
 impl SqliteSystemHealthProvider {
     pub fn new(connection: Arc<Mutex<Connection>>) -> Self {
-        Self { connection }
+        Self {
+            connection,
+            cache: HealthCheckCache::default(),
+        }
+    }
+
+    pub fn with_cache(connection: Arc<Mutex<Connection>>, cache: HealthCheckCache) -> Self {
+        Self { connection, cache }
     }
 }
 
 impl SystemHealthProvider for SqliteSystemHealthProvider {
     fn get_health(&self) -> Result<SystemHealth, ApplicationError> {
+        let now = Instant::now();
+        let cached_ok = {
+            let guard = self.cache.cached.lock();
+            guard
+                .filter(|(checked_at, _)| now.duration_since(*checked_at) < HEALTH_CACHE_TTL)
+                .map(|(_, ok)| ok)
+        };
+
         let connection = lock_connection(&self.connection)?;
-        let integrity: String = connection
-            .query_row("PRAGMA quick_check", [], |row| row.get(0))
-            .map_err(repository_error)?;
-        let available = integrity == "ok";
+        let available = match cached_ok {
+            Some(ok) => ok,
+            None => {
+                self.cache.quick_check_runs.fetch_add(1, Ordering::SeqCst);
+                let integrity: String = connection
+                    .query_row("PRAGMA quick_check", [], |row| row.get(0))
+                    .map_err(repository_error)?;
+                let ok = integrity == "ok";
+                *self.cache.cached.lock() = Some((now, ok));
+                ok
+            }
+        };
+
         let last_backup = if available {
             connection.query_row(
                 "SELECT completed_at FROM backups WHERE status = 'completed' ORDER BY datetime(completed_at) DESC LIMIT 1",
@@ -590,10 +629,8 @@ impl BackupRepository for SqliteBackupRepository {
 
 fn lock_connection(
     connection: &Arc<Mutex<Connection>>,
-) -> Result<std::sync::MutexGuard<'_, Connection>, ApplicationError> {
-    connection
-        .lock()
-        .map_err(|_| ApplicationError::Repository("database connection lock is unavailable".into()))
+) -> Result<MutexGuard<'_, Connection>, ApplicationError> {
+    Ok(connection.lock())
 }
 
 fn repository_error(error: rusqlite::Error) -> ApplicationError {
@@ -678,7 +715,7 @@ mod tests {
         infrastructure::persistence::encrypted_sqlite::EncryptedDatabase,
     };
 
-    fn database() -> std::sync::Arc<std::sync::Mutex<rusqlite::Connection>> {
+    fn database() -> std::sync::Arc<parking_lot::Mutex<rusqlite::Connection>> {
         EncryptedDatabase::open(":memory:", "repository-test-key")
             .unwrap()
             .into_shared_connection()
@@ -688,9 +725,9 @@ mod tests {
     fn reads_tasks_and_notifications_from_sqlite() {
         let connection = database();
         {
-            let connection = connection.lock().unwrap();
-            connection.execute("INSERT INTO tasks (id, title, category, progress, status, due_at) VALUES ('t1', 'Prepare report', 'Reports', 45, 'in_progress', '2026-12-15T09:00:00')", []).unwrap();
-            connection.execute("INSERT INTO notifications (id, title, message, severity, is_read, created_at) VALUES ('n1', 'Backup complete', 'Backup saved', 'success', 0, '2026-12-14 10:00:00')", []).unwrap();
+            let connection = connection.lock();
+            connection.execute("INSERT INTO tasks (id, title, category, progress, status, due_at) VALUES ('t1', 'Prepare report', 'Reports', 45, 'in_progress', '2026-12-15T09:00:00Z')", []).unwrap();
+            connection.execute("INSERT INTO notifications (id, title, message, severity, is_read, created_at) VALUES ('n1', 'Backup complete', 'Backup saved', 'success', 0, '2026-12-14T10:00:00Z')", []).unwrap();
         }
 
         let tasks = SqliteTaskRepository::new(connection.clone())
@@ -703,7 +740,7 @@ mod tests {
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].title, "Prepare report");
         assert_eq!(tasks[0].progress.value(), 45);
-        assert_eq!(tasks[0].due_at.as_deref(), Some("2026-12-15T09:00:00"));
+        assert_eq!(tasks[0].due_at.as_deref(), Some("2026-12-15T09:00:00Z"));
         assert_eq!(notifications.len(), 1);
         assert_eq!(notifications[0].message, "Backup saved");
         assert!(!notifications[0].is_read);
@@ -717,10 +754,7 @@ mod tests {
             .unwrap()
             .into_shared_connection();
         let repository = SqliteTaskRepository::new(connection.clone());
-        let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 14)
-            .unwrap()
-            .and_hms_opt(12, 0, 0)
-            .unwrap();
+        let now = crate::domain::time::parse_timestamp_utc("2026-12-14T12:00:00Z").unwrap();
         let task = Task::create(
             "task-write".into(),
             "Write report".into(),
@@ -811,10 +845,7 @@ mod tests {
     fn deleting_task_cascades_tags_and_history_but_keeps_notifications() {
         let connection = database();
         let repository = SqliteTaskRepository::new(connection.clone());
-        let now = chrono::NaiveDate::from_ymd_opt(2025, 5, 24)
-            .unwrap()
-            .and_hms_opt(14, 0, 0)
-            .unwrap();
+        let now = crate::domain::time::parse_timestamp_utc("2025-05-24T14:00:00Z").unwrap();
         let task = Task::create(
             "delete-me".into(),
             "Tarefa de teste".into(),
@@ -833,13 +864,13 @@ mod tests {
             category: "Tarefas".into(),
             severity: Severity::Info,
             is_read: false,
-            created_at: "2025-05-24 14:00:00".into(),
+            created_at: "2025-05-24T14:00:00Z".into(),
         };
         repository
             .create_task_with_notification(&task, &notification)
             .unwrap();
         repository.delete_task(&task.id).unwrap();
-        let connection = connection.lock().unwrap();
+        let connection = connection.lock();
         let dependents: (i64, i64, i64) = connection.query_row(
             "SELECT (SELECT count(*) FROM tasks WHERE id = 'delete-me'), (SELECT count(*) FROM task_tags WHERE task_id = 'delete-me'), (SELECT count(*) FROM task_history WHERE task_id = 'delete-me')",
             [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
@@ -858,12 +889,12 @@ mod tests {
     #[test]
     fn failed_notification_insert_rolls_back_task_insert() {
         let connection = database();
-        connection.lock().unwrap().execute(
+        connection.lock().execute(
             "INSERT INTO notifications (id, title, message, severity) VALUES ('duplicate', 'Existing', 'Existing', 'info')",
             [],
         ).unwrap();
         let repository = SqliteTaskRepository::new(connection);
-        let now = chrono::Local::now().naive_local();
+        let now = crate::domain::time::now_utc();
         let task = Task::create(
             "task-rollback".into(),
             "Will roll back".into(),
@@ -897,7 +928,7 @@ mod tests {
             .unwrap()
             .into_shared_connection();
         {
-            let connection = connection.lock().unwrap();
+            let connection = connection.lock();
             connection.execute("INSERT INTO notifications (id, title, message, severity, is_read) VALUES ('n1', 'Alert', 'Details', 'warning', 0)", []).unwrap();
             connection.execute("INSERT INTO backups (id, completed_at, status) VALUES ('b1', '2026-12-14 02:15:00', 'completed')", []).unwrap();
         }
@@ -952,10 +983,7 @@ mod tests {
         pref_repo.set_minimize_to_tray(true).unwrap();
         assert!(pref_repo.get_minimize_to_tray().unwrap());
 
-        let day_one = chrono::NaiveDate::from_ymd_opt(2025, 5, 24)
-            .unwrap()
-            .and_hms_opt(10, 0, 0)
-            .unwrap();
+        let day_one = crate::domain::time::parse_timestamp_utc("2025-05-24T10:00:00").unwrap();
         let overdue_task = Task::create(
             "t-overdue".into(),
             "Enviar relatório".into(),
@@ -1019,10 +1047,7 @@ mod tests {
                 && item.message.contains("Lembrete 30 min antes")
                 && item.category == "Agenda"));
 
-        let check_time = chrono::NaiveDate::from_ymd_opt(2025, 5, 24)
-            .unwrap()
-            .and_hms_opt(13, 35, 0)
-            .unwrap();
+        let check_time = crate::domain::time::parse_timestamp_utc("2025-05-24T13:35:00").unwrap();
         let evaluator = EvaluateDueNotifications::new(
             task_repo.clone(),
             event_repo.clone(),
@@ -1053,10 +1078,8 @@ mod tests {
         rescheduled.ends_at = "2025-05-24T15:15:00".into();
         event_repo.save_event(&rescheduled).unwrap();
         assert!(evaluator.execute_at(check_time).unwrap().is_empty());
-        let rescheduled_time = chrono::NaiveDate::from_ymd_opt(2025, 5, 24)
-            .unwrap()
-            .and_hms_opt(13, 46, 0)
-            .unwrap();
+        let rescheduled_time =
+            crate::domain::time::parse_timestamp_utc("2025-05-24T13:46:00").unwrap();
         let rescheduled_batch = evaluator.execute_at(rescheduled_time).unwrap();
         assert_eq!(rescheduled_batch.len(), 1);
         assert_eq!(rescheduled_batch[0].title, "Em 29 min: Daily");
@@ -1080,10 +1103,7 @@ mod tests {
         let db = EncryptedDatabase::open(&db_path, "source-db-key").unwrap();
         let shared = db.into_shared_connection();
 
-        let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 29)
-            .unwrap()
-            .and_hms_opt(15, 0, 0)
-            .unwrap();
+        let now = crate::domain::time::parse_timestamp_utc("2026-12-29T15:00:00Z").unwrap();
         CreateTask::new(SqliteTaskRepository::new(shared.clone()))
             .execute_at(
                 CreateTaskInput {
@@ -1163,11 +1183,23 @@ mod tests {
         let health = SqliteSystemHealthProvider::new(shared)
             .get_health()
             .unwrap();
-        assert_eq!(health.last_backup.as_deref(), Some("2026-12-29 15:00:00"));
+        assert_eq!(health.last_backup.as_deref(), Some("2026-12-29T15:00:00Z"));
         let history = crate::application::use_cases::ListBackups::new(repo)
             .execute()
             .unwrap();
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].file_name, record.file_name);
+    }
+
+    #[test]
+    fn caches_pragma_quick_check_across_repeated_health_reads() {
+        let connection = database();
+        let cache = super::HealthCheckCache::default();
+        let provider = SqliteSystemHealthProvider::with_cache(connection, cache.clone());
+
+        assert_eq!(provider.get_health().unwrap().database_status, "available");
+        assert_eq!(provider.get_health().unwrap().database_status, "available");
+        assert_eq!(provider.get_health().unwrap().database_status, "available");
+        assert_eq!(cache.quick_check_runs(), 1);
     }
 }

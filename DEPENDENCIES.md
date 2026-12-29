@@ -17,12 +17,12 @@
 - **Playwright (`@playwright/test`)** — Development-only browser screenshots and E2E flows (`npm --prefix src run test:e2e`); install Chromium with `cd src && npx playwright install chromium`.
 - **Biome (`@biomejs/biome`)** — Fast frontend linter configured in `src/biome.json` (`npm --prefix src run lint`) and enforced in CI.
 - **sharp** — Development-only reference screenshot comparison (`npm --prefix src run compare:references`) and desktop/tray icon generation (`node infra/brand/build-app-icons.mjs`).
-- **Encrypted SQLite (`rusqlite` `0.44` with `bundled-sqlcipher-vendored-openssl`)** — Local-first persistence with versioned migrations (`v1`–`v5`), fail-closed downgrade guard, encrypted pre-migration snapshots, `CHECK` constraints, and passphrase-protected `sqlcipher_export` backups.
+- **Encrypted SQLite (`rusqlite` `0.44` with `bundled-sqlcipher-vendored-openssl`)** — Local-first persistence with versioned migrations (`v1`–`v6`), UTC RFC 3339 timestamps, fail-closed downgrade guard, encrypted pre-migration snapshots, `CHECK` constraints, cached `PRAGMA quick_check`, and passphrase-protected `sqlcipher_export` backups.
 - **OS Credential Store (`keyring`)** — Database encryption keys stored via native persistent backends (`apple-native` on macOS/iOS, `windows-native` on Windows, `linux-native-sync-persistent` + `crypto-rust` on Linux). No plaintext key fallback is supported.
 - **Native Desktop Integrations (Rust crates):**
   - `tauri` (`tray-icon`, `image-png`), `tauri-plugin-notification`, and `tauri-plugin-opener` for cross-platform notifications, Menu Bar tray support, and allowlisted external browser opening.
   - macOS-only `objc2`, `objc2-app-kit`, `objc2-foundation`, `objc2-user-notifications`, and `block2` for native `UNUserNotificationCenter` banners, `Cmd+Q` Dock-hiding lifecycle, and runtime transparent Dock icons (`ADR 0005`, `ADR 0006`).
-  - Core utilities: `getrandom`, `zeroize`, `uuid` (`v4`), `chrono`, `serde`, and `thiserror`.
+  - Core utilities: `getrandom`, `zeroize`, `uuid` (`v4`), `jiff` (`1.x`, UTC RFC 3339 & system timezone handling), `parking_lot` (non-poisoning mutex), `serde` (wire DTOs only), and `thiserror`.
 - **Synthetic Desktop Profile** — Debug-only `TETELOSO_TEST_PROFILE` stores disposable encrypted databases under `src-tauri/target/teteloso-test-profiles/` using the separate OS credential namespace `com.teteloso.desktop.test-profile`. See `infra/simulation/README.md`; normal launches never seed user databases.
 
 ## Optional / Operational Tools

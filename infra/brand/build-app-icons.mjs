@@ -8,7 +8,7 @@ const root = path.resolve(scriptDir, "../..");
 const require = createRequire(path.join(root, "src/package.json"));
 const sharp = require("sharp");
 
-const mascotSvg = path.join(root, "data/processed/brand/brand-mascot-genie.svg");
+const mascotSvg = path.join(root, "public/assets/brand/brand-mascot-genie.svg");
 const iconsDir = path.join(root, "src-tauri/icons");
 
 // Full-size transparent mascot on a 1024x1024 canvas (no opaque backdrop/plate)

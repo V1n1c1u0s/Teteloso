@@ -10,8 +10,16 @@ declare global {
 
 let inMemoryGateway: InMemoryDashboardGateway | null = null;
 
+export function isDesktopRuntime(): boolean {
+  return typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
+}
+
+export function isBrowserDemoMode(): boolean {
+  return typeof window !== "undefined" && !window.__TAURI_INTERNALS__;
+}
+
 export function createDashboardGateway(): DashboardGateway {
-  if (typeof window !== "undefined" && window.__TAURI_INTERNALS__) {
+  if (isDesktopRuntime()) {
     return new TauriDashboardGateway();
   }
   inMemoryGateway ??= new InMemoryDashboardGateway();

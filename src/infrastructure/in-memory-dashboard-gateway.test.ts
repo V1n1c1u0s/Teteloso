@@ -149,4 +149,29 @@ describe("InMemoryDashboardGateway", () => {
     const dashboard = await gateway.getDashboard();
     expect(dashboard.systemHealth.lastBackup).toBe(record.completedAt);
   });
+
+  it("supports split paginated/filtered endpoints for tasks, events, notifications, and reports", async () => {
+    const gateway = new InMemoryDashboardGateway();
+    const page = await gateway.listTasks({ limit: 2, offset: 1 });
+    expect(page.total).toBe(6);
+    expect(page.items).toHaveLength(2);
+
+    const createdEvent = await gateway.createCalendarEvent({
+      title: "Janela de filtro",
+      category: "Trabalho",
+      startsAt: "2026-06-15T10:00:00Z",
+      endsAt: "2026-06-15T11:00:00Z",
+      reminderMinutes: 15,
+    });
+    const events = await gateway.listCalendarEvents({ from: "2026-06-01T00:00:00Z", to: "2026-06-30T23:59:59Z" });
+    expect(events.some((item) => item.id === createdEvent.id)).toBe(true);
+
+    const notices = await gateway.listNotifications({ unreadOnly: true });
+    expect(notices.items.every((item) => !item.isRead)).toBe(true);
+    expect(notices.total).toBe(notices.unreadCount);
+
+    const reports = await gateway.getReportsSummary(7);
+    expect(reports.totalTasks).toBe(6);
+    expect(reports.history.length).toBeLessThanOrEqual(7);
+  });
 });
