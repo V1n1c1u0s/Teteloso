@@ -19,7 +19,7 @@
 - **Encrypted SQLite (`rusqlite` with `bundled-sqlcipher-vendored-openssl`)** — Local-first persistence with versioned migrations (`v1`–`v4+`) and startup key validation.
 - **OS Credential Store (`keyring`)** — Database encryption keys stored via native persistent backends (`apple-native` on macOS/iOS, `windows-native` on Windows, `linux-native-sync-persistent` + `crypto-rust` on Linux). No plaintext key fallback is supported.
 - **Native Desktop Integrations (Rust crates):**
-  - `tauri` (`tray-icon`, `image-png`) and `tauri-plugin-notification` for cross-platform notifications and Menu Bar tray support.
+  - `tauri` (`tray-icon`, `image-png`), `tauri-plugin-notification`, and `tauri-plugin-opener` for cross-platform notifications, Menu Bar tray support, and allowlisted external browser opening.
   - macOS-only `objc2`, `objc2-app-kit`, `objc2-foundation`, `objc2-user-notifications`, and `block2` for native `UNUserNotificationCenter` banners, `Cmd+Q` Dock-hiding lifecycle, and runtime transparent Dock icons (`ADR 0005`, `ADR 0006`).
   - Core utilities: `getrandom`, `zeroize`, `uuid` (`v4`), `chrono`, `serde`, and `thiserror`.
 - **Synthetic Desktop Profile** — Debug-only `TETELOSO_TEST_PROFILE` stores disposable encrypted databases under `src-tauri/target/teteloso-test-profiles/` using the separate OS credential namespace `com.teteloso.desktop.test-profile`. See `infra/simulation/README.md`; normal launches never seed user databases.
