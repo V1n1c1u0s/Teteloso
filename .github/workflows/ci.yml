@@ -25,6 +25,7 @@ jobs:
           cache: npm
           cache-dependency-path: src/package-lock.json
       - run: npm --prefix src ci
+      - run: npm --prefix src run lint
       - run: npm --prefix src run typecheck
       - run: npm --prefix src test
       - run: npm --prefix src run build
