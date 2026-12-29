@@ -19,6 +19,7 @@ rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"]
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
 thiserror = "2"
 zeroize = "1"
 uuid = { version = "1", features = ["v4"] }

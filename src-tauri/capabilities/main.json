@@ -1,0 +1,28 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-capability",
+  "description": "Least-privilege IPC and event capabilities for the main teteloso window.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-dashboard",
+    "allow-create-calendar-event",
+    "allow-update-calendar-event",
+    "allow-delete-calendar-event",
+    "allow-create-task",
+    "allow-update-task",
+    "allow-delete-task",
+    "allow-update-task-progress",
+    "allow-mark-all-notifications-read",
+    "allow-mark-notification-read",
+    "allow-delete-notification",
+    "allow-get-reminders-enabled",
+    "allow-set-reminders-enabled",
+    "allow-get-minimize-to-tray",
+    "allow-set-minimize-to-tray",
+    "allow-send-test-notification",
+    "allow-sync-due-notifications",
+    "allow-open-external-url"
+  ]
+}

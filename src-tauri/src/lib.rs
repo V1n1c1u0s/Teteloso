@@ -23,7 +23,6 @@ use tauri::{
     tray::TrayIconBuilder,
     Emitter, Manager, WindowEvent,
 };
-use zeroize::Zeroize;
 
 #[cfg(not(debug_assertions))]
 use infrastructure::security::database_key::OsDatabaseKeyProvider;
@@ -36,6 +35,8 @@ use infrastructure::security::database_key::{
 pub fn run() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(navigation_guard_plugin())
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir()?;
             let requested_profile = env::var("TETELOSO_TEST_PROFILE").ok();
@@ -89,10 +90,10 @@ pub fn run() {
                     provider.get_or_create_key()
                 }
             };
-            let mut key = key_result.map_err(std::io::Error::other)?;
-            let database_result = EncryptedDatabase::open(database_path, &key);
-            key.zeroize();
-            let database = database_result.map_err(std::io::Error::other)?;
+            let key = key_result.map_err(std::io::Error::other)?;
+            let database = EncryptedDatabase::open(database_path, key.as_str())
+                .map_err(std::io::Error::other)?;
+            drop(key);
             let shared_connection = database.into_shared_connection();
             let test_clock = requested_profile
                 .as_ref()
@@ -186,7 +187,8 @@ pub fn run() {
             interfaces::commands::get_minimize_to_tray,
             interfaces::commands::set_minimize_to_tray,
             interfaces::commands::send_test_notification,
-            interfaces::commands::sync_due_notifications
+            interfaces::commands::sync_due_notifications,
+            interfaces::commands::open_external_url
         ])
         .build(tauri::generate_context!());
 
@@ -405,6 +407,36 @@ fn setup_tray<R: tauri::Runtime>(
     Ok(())
 }
 
+fn navigation_guard_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    let builder = tauri::plugin::Builder::new("navigation-guard")
+        .on_navigation(|_webview, url| is_allowed_navigation_url(url, cfg!(debug_assertions)));
+
+    // Freeze `Object.prototype` in release builds only: Next.js 15's dev-only `next-devtools`
+    // bundle assigns `toString` on plain objects and throws under a frozen `Object.prototype`,
+    // whereas the production static export (`src/out/`) runs cleanly with it frozen.
+    #[cfg(not(debug_assertions))]
+    let builder = builder.js_init_script("Object.freeze(Object.prototype);");
+
+    builder.build()
+}
+
+pub(crate) fn is_allowed_navigation_url(url: &tauri::Url, allow_dev_origin: bool) -> bool {
+    match url.scheme() {
+        "tauri" => url.host_str() == Some("localhost"),
+        "http" | "https" => {
+            if url.host_str() == Some("tauri.localhost") {
+                return true;
+            }
+            if allow_dev_origin && url.scheme() == "http" {
+                return matches!(url.host_str(), Some("127.0.0.1" | "localhost"))
+                    && url.port() == Some(3000);
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
 fn read_test_clock() -> Result<NaiveDateTime, std::io::Error> {
     let Some(value) = env::var("TETELOSO_TEST_CLOCK").ok() else {
         return Ok(Local::now().naive_local());
@@ -507,12 +539,60 @@ fn test_profile_database_path(
     Ok(database)
 }
 
+#[cfg(test)]
+mod navigation_guard_tests {
+    use super::is_allowed_navigation_url;
+
+    #[test]
+    fn allows_bundled_tauri_origins_in_debug_and_release() {
+        let bundled_macos = tauri::Url::parse("tauri://localhost/tarefas").unwrap();
+        let bundled_windows = tauri::Url::parse("http://tauri.localhost/agenda").unwrap();
+        let bundled_https = tauri::Url::parse("https://tauri.localhost/configuracoes").unwrap();
+
+        for url in [&bundled_macos, &bundled_windows, &bundled_https] {
+            assert!(is_allowed_navigation_url(url, false));
+            assert!(is_allowed_navigation_url(url, true));
+        }
+    }
+
+    #[test]
+    fn allows_local_dev_server_only_in_debug_builds() {
+        let loopback = tauri::Url::parse("http://127.0.0.1:3000/tarefas").unwrap();
+        let localhost = tauri::Url::parse("http://localhost:3000/").unwrap();
+        let wrong_port = tauri::Url::parse("http://127.0.0.1:8080/").unwrap();
+
+        assert!(is_allowed_navigation_url(&loopback, true));
+        assert!(is_allowed_navigation_url(&localhost, true));
+        assert!(!is_allowed_navigation_url(&loopback, false));
+        assert!(!is_allowed_navigation_url(&localhost, false));
+        assert!(!is_allowed_navigation_url(&wrong_port, true));
+    }
+
+    #[test]
+    fn blocks_remote_urls_and_dangerous_schemes() {
+        for raw in [
+            "https://evil.example/phish",
+            "https://github.com/V1n1c1u0s/Teteloso",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,<script>alert(1)</script>",
+            "about:blank",
+        ] {
+            let url = tauri::Url::parse(raw).unwrap();
+            assert!(!is_allowed_navigation_url(&url, true), "should block {raw}");
+            assert!(
+                !is_allowed_navigation_url(&url, false),
+                "should block {raw}"
+            );
+        }
+    }
+}
+
 #[cfg(all(test, debug_assertions))]
 mod test_profile_tests {
     use super::{debug_database_path, test_profile_database_path, TestProfileDatabaseKeyProvider};
     use crate::infrastructure::persistence::encrypted_sqlite::EncryptedDatabase;
     use std::{env, fs, path::PathBuf};
-    use zeroize::Zeroize;
 
     #[test]
     fn debug_default_database_path_is_isolated_from_production() {
@@ -581,10 +661,9 @@ mod test_profile_tests {
             "the named test profile database does not exist"
         );
         let provider = TestProfileDatabaseKeyProvider::new(profile);
-        let mut key = provider.get_existing_key().unwrap();
-        let opened = EncryptedDatabase::open(&path, &key);
-        key.zeroize();
-        let database = opened.unwrap();
+        let key = provider.get_existing_key().unwrap();
+        let database = EncryptedDatabase::open(&path, key.as_str()).unwrap();
+        drop(key);
         let connection = database.connection();
         let version: i64 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))

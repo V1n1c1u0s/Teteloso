@@ -1,4 +1,7 @@
-use crate::domain::{calendar_event::CalendarEvent, notification::Notification, task::Task};
+use crate::domain::{
+    calendar_event::CalendarEvent, notification::Notification, task::Task,
+    value_objects::DomainError,
+};
 
 pub trait TaskRepository {
     fn list_tasks(&self) -> Result<Vec<Task>, ApplicationError>;
@@ -77,10 +80,16 @@ pub struct SystemHealth {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApplicationError {
+    #[error("validation failed: {0}")]
+    Validation(#[from] DomainError),
     #[error("repository operation failed: {0}")]
     Repository(String),
     #[error("stored data is invalid: {0}")]
     InvalidData(String),
     #[error("task was not found")]
     NotFound,
+    #[error("OS notification permission is denied")]
+    NotificationPermissionDenied,
+    #[error("native notification delivery failed: {0}")]
+    NotificationDelivery(String),
 }
