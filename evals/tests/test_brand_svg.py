@@ -1,4 +1,4 @@
-"""Validation for generated and published brand SVG files."""
+"""Validation for single-source and synced brand SVG files."""
 
 import unittest
 import xml.etree.ElementTree as ET
@@ -11,12 +11,9 @@ SVG_NAMES = (
     "brand-mascot-genie-flames.svg",
     "brand-lockup-teteloso.svg",
 )
-SVG_DIRECTORIES = (
-    ROOT / "data" / "processed" / "brand",
-    ROOT / "public" / "assets" / "brand",
-    ROOT / "src" / "public" / "assets" / "brand",
-)
-SVG_PATHS = tuple(directory / name for directory in SVG_DIRECTORIES for name in SVG_NAMES)
+CANONICAL_DIR = ROOT / "public" / "assets" / "brand"
+SYNCED_DIR = ROOT / "src" / "public" / "assets" / "brand"
+SVG_PATHS = tuple(CANONICAL_DIR / name for name in SVG_NAMES)
 SVG_NS = "http://www.w3.org/2000/svg"
 
 
@@ -34,8 +31,22 @@ class BrandSvgTests(unittest.TestCase):
     def test_all_brand_svg_assets_exist_and_are_non_empty(self) -> None:
         for path in SVG_PATHS:
             with self.subTest(path=path.relative_to(ROOT)):
-                self.assertTrue(path.is_file(), f"Missing SVG asset: {path}")
+                self.assertTrue(path.is_file(), f"Missing canonical SVG asset: {path}")
                 self.assertGreater(path.stat().st_size, 0, f"Empty SVG asset: {path}")
+
+    def test_synced_runtime_assets_match_canonical_source_when_present(self) -> None:
+        if not SYNCED_DIR.is_dir():
+            return
+        for name in SVG_NAMES:
+            canonical = CANONICAL_DIR / name
+            synced = SYNCED_DIR / name
+            if synced.is_file():
+                with self.subTest(asset=name):
+                    self.assertEqual(
+                        canonical.read_bytes(),
+                        synced.read_bytes(),
+                        f"Synced asset {synced} drifted from canonical {canonical}",
+                    )
 
     def test_all_assets_parse_as_svg_xml(self) -> None:
         for path in SVG_PATHS:

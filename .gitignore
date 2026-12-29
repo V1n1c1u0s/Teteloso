@@ -22,6 +22,9 @@
 *.sqlite3-*
 *.db-*
 
+# Generated/synced brand asset copies (single committed source of truth: public/assets/brand/)
+data/processed/brand/*.svg
+
 # JavaScript / Next.js
 node_modules/
 src/.next/
