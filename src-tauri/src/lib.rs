@@ -20,7 +20,7 @@ use interfaces::state::AppState;
 use tauri::{
     image::Image,
     menu::{MenuBuilder, MenuItem, PredefinedMenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    tray::TrayIconBuilder,
     Emitter, Manager, WindowEvent,
 };
 use zeroize::Zeroize;
@@ -144,6 +144,13 @@ pub fn run() {
                 let _ = click_app.emit("navigate-route", "/notificacoes");
             });
 
+            #[cfg(target_os = "macos")]
+            {
+                setup_macos_app_menu(app)?;
+                let terminate_app = app.handle().clone();
+                install_macos_terminate_guard(move || should_terminate_app(&terminate_app));
+            }
+
             setup_tray(app)?;
             Ok(())
         })
@@ -191,6 +198,11 @@ pub fn run() {
                     tauri::RunEvent::Ready => {
                         apply_macos_dock_icon();
                     }
+                    tauri::RunEvent::ExitRequested { api, .. } => {
+                        if !should_terminate_app(app_handle) {
+                            api.prevent_exit();
+                        }
+                    }
                     tauri::RunEvent::Reopen {
                         has_visible_windows,
                         ..
@@ -213,6 +225,116 @@ pub fn run() {
 }
 
 #[cfg(target_os = "macos")]
+static MACOS_SHOULD_TERMINATE: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>> =
+    std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
+fn should_terminate_app<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    let state = app.state::<AppState>();
+    if state.is_exit_requested() {
+        return true;
+    }
+    let minimize_to_tray = SqlitePreferenceRepository::new(state.connection.clone())
+        .get_minimize_to_tray()
+        .unwrap_or(true);
+    if minimize_to_tray {
+        hide_from_dock(app);
+        return false;
+    }
+    true
+}
+
+#[cfg(target_os = "macos")]
+fn hide_from_dock<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = app_handle.get_webview_window("main") {
+            let _ = window.hide();
+        }
+        let _ = app_handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn setup_macos_app_menu<R: tauri::Runtime>(
+    app: &mut tauri::App<R>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use tauri::menu::{Menu, MenuItemKind};
+
+    let menu = Menu::default(app.handle())?;
+    if let Some(MenuItemKind::Submenu(app_submenu)) = menu.items()?.into_iter().next() {
+        let items = app_submenu.items()?;
+        if !items.is_empty() {
+            let _ = app_submenu.remove_at(items.len() - 1)?;
+        }
+        let hide_item = MenuItem::with_id(
+            app,
+            "app-cmd-q",
+            "Ocultar do Dock",
+            true,
+            Some("CmdOrCtrl+Q"),
+        )?;
+        app_submenu.append(&hide_item)?;
+    }
+    app.set_menu(menu)?;
+    app.on_menu_event(|app_handle, event| {
+        if event.id().as_ref() == "app-cmd-q" && should_terminate_app(app_handle) {
+            app_handle.state::<AppState>().request_exit();
+            app_handle.exit(0);
+        }
+    });
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn install_macos_terminate_guard<F: Fn() -> bool + Send + Sync + 'static>(should_terminate: F) {
+    use std::ffi::c_char;
+
+    use objc2::{
+        ffi::{class_addMethod, object_getClass},
+        runtime::{AnyClass, AnyObject, Imp, Sel},
+        sel, MainThreadMarker,
+    };
+    use objc2_app_kit::NSApplication;
+
+    const NS_TERMINATE_CANCEL: usize = 0;
+    const NS_TERMINATE_NOW: usize = 1;
+
+    extern "C-unwind" fn application_should_terminate(
+        _this: *mut AnyObject,
+        _cmd: Sel,
+        _sender: *mut AnyObject,
+    ) -> usize {
+        if let Some(callback) = MACOS_SHOULD_TERMINATE.get() {
+            if !callback() {
+                return NS_TERMINATE_CANCEL;
+            }
+        }
+        NS_TERMINATE_NOW
+    }
+
+    let _ = MACOS_SHOULD_TERMINATE.set(Box::new(should_terminate));
+
+    if let Some(mtm) = MainThreadMarker::new() {
+        let app = NSApplication::sharedApplication(mtm);
+        if let Some(delegate) = app.delegate() {
+            let delegate_ptr = &*delegate as *const _ as *const AnyObject;
+            unsafe {
+                let cls = object_getClass(delegate_ptr) as *mut AnyClass;
+                if !cls.is_null() {
+                    let imp: Imp = std::mem::transmute::<
+                        extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize,
+                        Imp,
+                    >(application_should_terminate);
+                    let types = b"Q@:@\0".as_ptr() as *const c_char;
+                    let _ = class_addMethod(cls, sel!(applicationShouldTerminate:), imp, types);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn apply_macos_dock_icon() {
     use objc2::{AllocAnyThread, MainThreadMarker};
     use objc2_app_kit::{NSApplication, NSImage};
@@ -228,11 +350,25 @@ fn apply_macos_dock_icon() {
 }
 
 fn show_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        #[cfg(target_os = "macos")]
+        {
+            use objc2::MainThreadMarker;
+            use objc2_app_kit::NSApplication;
+
+            let _ = app_handle.set_activation_policy(tauri::ActivationPolicy::Regular);
+            apply_macos_dock_icon();
+            if let Some(mtm) = MainThreadMarker::new() {
+                NSApplication::sharedApplication(mtm).activate();
+            }
+        }
+        if let Some(window) = app_handle.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    });
 }
 
 fn setup_tray<R: tauri::Runtime>(
@@ -252,7 +388,7 @@ fn setup_tray<R: tauri::Runtime>(
         .icon(tray_icon)
         .tooltip("teteloso")
         .menu(&tray_menu)
-        .show_menu_on_left_click(false)
+        .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show_main_window(app),
             "notifications" => {
@@ -264,16 +400,6 @@ fn setup_tray<R: tauri::Runtime>(
                 app.exit(0);
             }
             _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                show_main_window(tray.app_handle());
-            }
         })
         .build(app)?;
     Ok(())
