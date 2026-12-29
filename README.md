@@ -29,13 +29,12 @@ teteloso is a desktop-first productivity app designed around a clear, at-a-glanc
 
 ### At a glance
 
-- **A focused dashboard** with task metrics, progress visualizations, category summaries, and system status.
-- **Your day in view** with a calendar, upcoming tasks, and notifications.
+- **Six integrated views** — Dashboard, Tarefas, Agenda, Notificações, Relatórios, and Configurações in a dark sci-fi `pt-BR` interface.
 - **Fast navigation** with global task search using <kbd>Ctrl</kbd> + <kbd>K</kbd>.
-- **A local-first foundation** with a Rust/Tauri desktop shell and SQLCipher-backed SQLite scaffold.
-- **A pt-BR interface** designed for a polished, responsive desktop experience.
+- **Local-first encrypted persistence** via Rust/Tauri, SQLCipher-backed SQLite (`v1`–`v4`), OS keyring key management, and strict debug/release storage isolation.
+- **Native desktop notifications & background mode** — scheduled task/calendar reminders, rich macOS banners via `UNUserNotificationCenter`, Menu Bar tray icon, and `Cmd+Q` hide-from-Dock background execution.
 
-> **Development status:** The dashboard currently runs with seeded in-memory data in browser mode. Encrypted SQLite and its initial migration are scaffolded, but persistent desktop dashboard flows are still in development. The preview above illustrates the dashboard design.
+> **Runtime modes:** In desktop mode (`cargo tauri dev` / `cargo tauri build`), all tasks, calendar events, notifications, and preferences persist in an encrypted local SQLite database. Running Next.js standalone in a browser (`npm --prefix src run dev`) automatically falls back to a seeded in-memory gateway for UI development and E2E testing.
 
 ## Get started
 
@@ -122,6 +121,7 @@ src-tauri/src/domain/        Rust domain entities and business rules
 src-tauri/src/application/   Use cases and repository ports
 src-tauri/src/infrastructure/ Persistence and system integrations
 src-tauri/src/interfaces/    Tauri commands and DTO adapters
+PLANNING/adr/                Architecture Decision Records (ADRs)
 public/assets/brand/         Runtime logo and mascot assets
 data/raw/ui/                 Dashboard design reference
 ```
