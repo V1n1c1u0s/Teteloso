@@ -81,6 +81,48 @@ export interface BackupRecordDto {
   fileName: string;
 }
 
+export interface TaskListQuery {
+  status?: TaskStatus;
+  category?: string;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface TaskPageDto {
+  items: TaskDto[];
+  total: number;
+}
+
+export interface CalendarRangeQuery {
+  from?: string;
+  to?: string;
+}
+
+export interface NotificationListQuery {
+  unreadOnly?: boolean;
+  category?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface NotificationPageDto {
+  items: NotificationDto[];
+  total: number;
+  unreadCount: number;
+}
+
+export interface ReportsSummaryDto {
+  totalTasks: number;
+  completedTasks: number;
+  inProgressTasks: number;
+  overdueTasks: number;
+  completionRate: number;
+  categories: CategoryMetricDto[];
+  history: PerformancePoint[];
+  recentNotifications: NotificationDto[];
+}
+
 export interface DashboardDto {
   totalTasks: number;
   completedTasks: number;

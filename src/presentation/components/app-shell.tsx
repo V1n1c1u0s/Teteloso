@@ -8,6 +8,7 @@ import {
   Home, ListTodo, MoreVertical, Search, Settings, X,
 } from "lucide-react";
 import type { CalendarEventDto, NotificationDto, SystemHealthDto, TaskDto } from "@/domain/dashboard-dto";
+import { isBrowserDemoMode } from "@/infrastructure/dashboard-gateway-factory";
 import { subscribeRouteNavigation } from "@/infrastructure/notifications-events";
 
 const navigation = [
@@ -55,6 +56,7 @@ export function AppShell({ activeView, systemHealth, notifications, searchableTa
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [now, setNow] = useState(new Date());
+  const [demoMode, setDemoMode] = useState(false);
   const unreadCount = notifications.filter(({ isRead }) => !isRead).length;
   const searchResults = useMemo<SearchResult[]>(() => {
     const uniqueTasks = [...new Map(searchableTasks.map((task) => [task.id, task])).values()]
@@ -66,6 +68,7 @@ export function AppShell({ activeView, systemHealth, notifications, searchableTa
   }, [notifications, searchTerm, searchableEvents, searchableTasks]);
 
   useEffect(() => {
+    setDemoMode(isBrowserDemoMode());
     const timer = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(timer);
   }, []);
@@ -111,6 +114,13 @@ export function AppShell({ activeView, systemHealth, notifications, searchableTa
             );
           })}
         </nav>
+
+        {demoMode && (
+          <div className="demo-mode-banner" data-testid="demo-mode-banner" role="status">
+            <strong>Modo demonstração</strong>
+            <span>Alterações em memória não são salvas localmente.</span>
+          </div>
+        )}
 
         <SystemStatus health={systemHealth} />
 

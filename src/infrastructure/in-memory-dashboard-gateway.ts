@@ -1,4 +1,19 @@
-import type { BackupRecordDto, CalendarEventDto, CalendarEventInput, CreateTaskInput, DashboardDto, TaskDto, TaskStatus, UpdateTaskInput } from "@/domain/dashboard-dto";
+import type {
+  BackupRecordDto,
+  CalendarEventDto,
+  CalendarEventInput,
+  CalendarRangeQuery,
+  CreateTaskInput,
+  DashboardDto,
+  NotificationListQuery,
+  NotificationPageDto,
+  ReportsSummaryDto,
+  TaskDto,
+  TaskListQuery,
+  TaskPageDto,
+  TaskStatus,
+  UpdateTaskInput,
+} from "@/domain/dashboard-dto";
 import { formatCompactTaskDue, formatLocalIsoDateTime, parseAppDateTime } from "@/domain/date-time";
 import type { DashboardGateway } from "@/application/ports/dashboard-gateway";
 import { dashboardSeed } from "@/infrastructure/dashboard-seed";
@@ -12,6 +27,64 @@ export class InMemoryDashboardGateway implements DashboardGateway {
 
   async getDashboard(): Promise<DashboardDto> {
     return structuredClone(this.snapshot);
+  }
+
+  async listTasks(query?: TaskListQuery): Promise<TaskPageDto> {
+    const search = query?.search?.trim().toLocaleLowerCase("pt-BR") ?? "";
+    const category = query?.category?.trim().toLocaleLowerCase("pt-BR") ?? "";
+    let filtered = this.snapshot.tasks.filter((task) => {
+      if (query?.status && task.status !== query.status) return false;
+      if (category && task.category.toLocaleLowerCase("pt-BR") !== category) return false;
+      if (search) {
+        const hay = `${task.title} ${task.category} ${task.description ?? ""}`.toLocaleLowerCase("pt-BR");
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+    const total = filtered.length;
+    const offset = query?.offset ?? 0;
+    filtered = filtered.slice(offset, query?.limit !== undefined ? offset + query.limit : undefined);
+    return { items: structuredClone(filtered), total };
+  }
+
+  async listCalendarEvents(query?: CalendarRangeQuery): Promise<CalendarEventDto[]> {
+    const from = query?.from ? parseAppDateTime(query.from)?.getTime() : undefined;
+    const to = query?.to ? parseAppDateTime(query.to)?.getTime() : undefined;
+    const filtered = this.snapshot.events.filter((event) => {
+      const start = parseAppDateTime(event.startsAt)?.getTime();
+      const end = parseAppDateTime(event.endsAt)?.getTime();
+      if (from !== undefined && end !== undefined && end < from) return false;
+      if (to !== undefined && start !== undefined && start > to) return false;
+      return true;
+    });
+    return structuredClone(filtered);
+  }
+
+  async listNotifications(query?: NotificationListQuery): Promise<NotificationPageDto> {
+    const unreadCount = this.snapshot.notifications.filter((item) => !item.isRead).length;
+    const category = query?.category?.trim().toLocaleLowerCase("pt-BR") ?? "";
+    let filtered = this.snapshot.notifications.filter((item) => {
+      if (query?.unreadOnly && item.isRead) return false;
+      if (category && item.category.toLocaleLowerCase("pt-BR") !== category) return false;
+      return true;
+    });
+    const total = filtered.length;
+    const offset = query?.offset ?? 0;
+    filtered = filtered.slice(offset, query?.limit !== undefined ? offset + query.limit : undefined);
+    return { items: structuredClone(filtered), total, unreadCount };
+  }
+
+  async getReportsSummary(days = 30): Promise<ReportsSummaryDto> {
+    return {
+      totalTasks: this.snapshot.totalTasks,
+      completedTasks: this.snapshot.completedTasks,
+      inProgressTasks: this.snapshot.inProgressTasks,
+      overdueTasks: this.snapshot.overdueTasks,
+      completionRate: this.snapshot.completionRate,
+      categories: structuredClone(this.snapshot.categories),
+      history: structuredClone(this.snapshot.history.slice(-Math.max(1, days))),
+      recentNotifications: structuredClone(this.snapshot.notifications.slice(0, 15)),
+    };
   }
 
   async markAllNotificationsRead(): Promise<void> {
