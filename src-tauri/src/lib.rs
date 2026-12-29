@@ -348,8 +348,8 @@ fn install_macos_terminate_guard<F: Fn() -> bool + Send + Sync + 'static>(should
 #[cfg(target_os = "macos")]
 fn apply_macos_dock_icon() {
     use objc2::{AllocAnyThread, MainThreadMarker};
-    use objc2_app_kit::{NSApplication, NSImage};
-    use objc2_foundation::NSData;
+    use objc2_app_kit::{NSApplication, NSImage, NSImageScaling, NSImageView};
+    use objc2_foundation::{NSData, NSPoint, NSRect};
 
     if let Some(mtm) = MainThreadMarker::new() {
         let app = NSApplication::sharedApplication(mtm);
@@ -357,6 +357,18 @@ fn apply_macos_dock_icon() {
         if let Some(app_icon) = NSImage::initWithData(NSImage::alloc(), &data) {
             // SAFETY: Executing on the macOS main thread with a valid retained `NSImage`.
             unsafe { app.setApplicationIconImage(Some(&app_icon)) };
+
+            // On macOS 26+, bundled `.app` icons set only via `icon.icns` or
+            // `setApplicationIconImage` can still be wrapped in a white/gray squircle plate.
+            // Rendering the transparent mascot through a custom `NSDockTile` content view
+            // bypasses the system squircle mask in the Dock and Command+Tab switcher.
+            let dock_tile = app.dockTile();
+            let frame = NSRect::new(NSPoint::new(0.0, 0.0), dock_tile.size());
+            let image_view = NSImageView::initWithFrame(mtm.alloc(), frame);
+            image_view.setImage(Some(&app_icon));
+            image_view.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+            dock_tile.setContentView(Some(&image_view));
+            dock_tile.display();
         }
     }
 }
