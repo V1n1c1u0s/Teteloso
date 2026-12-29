@@ -21,13 +21,13 @@
     "@tauri-apps/api": "^2.0.0",
     "lucide-react": "^0.468.0",
     "next": "^15.5.29",
-    "react": "^18.3.0",
+    "react": "^19.3.1",
     "react-dom": "^18.3.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",
     "@types/node": "^22.0.0",
-    "@types/react": "^18.3.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^18.3.0",
     "sharp": "^0.35.6",
     "typescript": "^5.6.0",
