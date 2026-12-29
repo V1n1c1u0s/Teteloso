@@ -17,6 +17,8 @@ const APP_COMMANDS: &[&str] = &[
     "send_test_notification",
     "sync_due_notifications",
     "open_external_url",
+    "create_encrypted_backup",
+    "list_backups",
 ];
 
 fn main() {

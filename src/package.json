@@ -11,6 +11,7 @@
     "dev:lan": "next dev --hostname 0.0.0.0",
     "build": "next build",
     "start": "next start",
+    "lint": "biome lint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
@@ -26,6 +27,7 @@
     "react-dom": "^18.3.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "@playwright/test": "^1.66.0",
     "@types/node": "^22.0.0",
     "@types/react": "^18.3.0",

@@ -1,12 +1,15 @@
-use std::sync::{Arc, Mutex};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::{
     application::ports::{
-        ApplicationError, CalendarEventRepository, NotificationRepository, PreferenceRepository,
-        SystemHealth, SystemHealthProvider, TaskCreationRepository, TaskHistoryEntry,
-        TaskRepository,
+        ApplicationError, BackupRecord, BackupRepository, CalendarEventRepository,
+        NotificationRepository, PreferenceRepository, SystemHealth, SystemHealthProvider,
+        TaskCreationRepository, TaskHistoryEntry, TaskRepository,
     },
     domain::{
         calendar_event::CalendarEvent,
@@ -14,6 +17,7 @@ use crate::{
         task::{Task, TaskPriority, TaskStatus},
         value_objects::ProgressPercentage,
     },
+    infrastructure::persistence::encrypted_sqlite::export_encrypted_sqlite_snapshot,
 };
 
 #[derive(Clone)]
@@ -480,6 +484,110 @@ impl SystemHealthProvider for SqliteSystemHealthProvider {
     }
 }
 
+#[derive(Clone)]
+pub struct SqliteBackupRepository {
+    connection: Arc<Mutex<Connection>>,
+    backups_dir: PathBuf,
+}
+
+impl SqliteBackupRepository {
+    pub fn new(connection: Arc<Mutex<Connection>>, backups_dir: PathBuf) -> Self {
+        Self {
+            connection,
+            backups_dir,
+        }
+    }
+}
+
+impl BackupRepository for SqliteBackupRepository {
+    fn create_encrypted_backup(
+        &self,
+        passphrase: &str,
+        completed_at: &str,
+    ) -> Result<BackupRecord, ApplicationError> {
+        if self.backups_dir.exists()
+            && std::fs::symlink_metadata(&self.backups_dir)
+                .map_err(|error| ApplicationError::Repository(error.to_string()))?
+                .file_type()
+                .is_symlink()
+        {
+            return Err(ApplicationError::Repository(
+                "backup directory cannot be a symlink".into(),
+            ));
+        }
+
+        let backup_id = uuid::Uuid::new_v4().to_string();
+        let short_id = &backup_id[..8];
+        let stamp: String = completed_at
+            .chars()
+            .filter(|ch| ch.is_ascii_digit())
+            .collect();
+        let file_name = format!("teteloso-backup-{stamp}-{short_id}.sqlite3");
+        let destination = self.backups_dir.join(&file_name);
+
+        let connection = lock_connection(&self.connection)?;
+        let version: i64 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(repository_error)?;
+
+        if let Err(error) =
+            export_encrypted_sqlite_snapshot(&connection, &destination, passphrase, version)
+        {
+            let _ = connection.execute(
+                "INSERT INTO backups (id, completed_at, status, location) VALUES (?1, ?2, 'failed', ?3)",
+                params![backup_id, completed_at, file_name],
+            );
+            return Err(ApplicationError::Repository(error.to_string()));
+        }
+
+        connection
+            .execute(
+                "INSERT INTO backups (id, completed_at, status, location) VALUES (?1, ?2, 'completed', ?3)",
+                params![backup_id, completed_at, file_name],
+            )
+            .map_err(repository_error)?;
+
+        Ok(BackupRecord {
+            id: backup_id,
+            completed_at: completed_at.to_owned(),
+            status: "completed".into(),
+            file_name,
+        })
+    }
+
+    fn list_backups(&self) -> Result<Vec<BackupRecord>, ApplicationError> {
+        let connection = lock_connection(&self.connection)?;
+        let mut statement = connection
+            .prepare(
+                "SELECT id, completed_at, status, location FROM backups ORDER BY datetime(completed_at) DESC LIMIT 10",
+            )
+            .map_err(repository_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                let raw_location: Option<String> = row.get(3)?;
+                let file_name = raw_location
+                    .as_deref()
+                    .and_then(|loc| std::path::Path::new(loc).file_name())
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("backup.sqlite3")
+                    .to_owned();
+                Ok(BackupRecord {
+                    id: row.get(0)?,
+                    completed_at: row.get(1)?,
+                    status: row.get(2)?,
+                    file_name,
+                })
+            })
+            .map_err(repository_error)?;
+
+        let mut records = Vec::new();
+        for row in rows {
+            records.push(row.map_err(repository_error)?);
+        }
+        Ok(records)
+    }
+}
+
 fn lock_connection(
     connection: &Arc<Mutex<Connection>>,
 ) -> Result<std::sync::MutexGuard<'_, Connection>, ApplicationError> {
@@ -550,13 +658,16 @@ fn severity_value(severity: Severity) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::{
-        SqliteCalendarEventRepository, SqliteNotificationRepository, SqliteSystemHealthProvider,
-        SqliteTaskRepository,
+        SqliteBackupRepository, SqliteCalendarEventRepository, SqliteNotificationRepository,
+        SqliteSystemHealthProvider, SqliteTaskRepository,
     };
     use crate::{
-        application::ports::{
-            CalendarEventRepository, NotificationRepository, SystemHealthProvider,
-            TaskCreationRepository, TaskRepository,
+        application::{
+            ports::{
+                ApplicationError, CalendarEventRepository, NotificationRepository,
+                SystemHealthProvider, TaskCreationRepository, TaskRepository,
+            },
+            use_cases::{CreateTask, CreateTaskInput},
         },
         domain::{
             calendar_event::CalendarEvent,
@@ -959,5 +1070,104 @@ mod tests {
         assert_eq!(completed_notice.title, "Tarefa concluída • Trabalho");
         assert!(completed_notice.message.contains("Revisar código"));
         assert!(completed_notice.message.contains("100%"));
+    }
+
+    #[test]
+    fn creates_encrypted_backup_readable_with_recovery_passphrase_and_updates_health() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("teteloso.sqlite3");
+        let backups_dir = dir.path().join("backups");
+        let db = EncryptedDatabase::open(&db_path, "source-db-key").unwrap();
+        let shared = db.into_shared_connection();
+
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 12, 29)
+            .unwrap()
+            .and_hms_opt(15, 0, 0)
+            .unwrap();
+        CreateTask::new(SqliteTaskRepository::new(shared.clone()))
+            .execute_at(
+                CreateTaskInput {
+                    title: "Backup critical task".into(),
+                    description: Some("Must survive export".into()),
+                    category: "Segurança".into(),
+                    due_at: None,
+                    priority: TaskPriority::High,
+                    tags: vec!["Backup".into()],
+                },
+                now,
+            )
+            .unwrap();
+
+        let repo = SqliteBackupRepository::new(shared.clone(), backups_dir.clone());
+        let short_err = crate::application::use_cases::CreateEncryptedBackup::new(repo.clone())
+            .execute_at("too-short", now);
+        assert!(matches!(
+            short_err,
+            Err(ApplicationError::Validation(
+                crate::domain::value_objects::DomainError::InvalidBackupPassphrase
+            ))
+        ));
+
+        let record = crate::application::use_cases::CreateEncryptedBackup::new(repo.clone())
+            .execute_at("strong-recovery-passphrase-2026", now)
+            .unwrap();
+        assert_eq!(record.status, "completed");
+        assert!(record
+            .file_name
+            .starts_with("teteloso-backup-20261229150000-"));
+
+        let backup_path = backups_dir.join(&record.file_name);
+        assert!(backup_path.is_file());
+        let raw_bytes = std::fs::read(&backup_path).unwrap();
+        assert!(!raw_bytes.starts_with(b"SQLite format 3\0"));
+
+        // Wrong passphrase must fail.
+        assert!(EncryptedDatabase::open(&backup_path, "wrong-passphrase").is_err());
+
+        // Recovery passphrase opens cleanly and preserves data + integrity.
+        let restored =
+            EncryptedDatabase::open(&backup_path, "strong-recovery-passphrase-2026").unwrap();
+        let integrity: String = restored
+            .connection()
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        let count: i64 = restored
+            .connection()
+            .query_row(
+                "SELECT count(*) FROM tasks WHERE title = 'Backup critical task'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(integrity, "ok");
+        assert_eq!(count, 1);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = std::fs::metadata(&backups_dir)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            let file_mode = std::fs::metadata(&backup_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(file_mode, 0o600);
+        }
+
+        // System health and list_backups reflect the completed backup.
+        let health = SqliteSystemHealthProvider::new(shared)
+            .get_health()
+            .unwrap();
+        assert_eq!(health.last_backup.as_deref(), Some("2026-12-29 15:00:00"));
+        let history = crate::application::use_cases::ListBackups::new(repo)
+            .execute()
+            .unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].file_name, record.file_name);
     }
 }

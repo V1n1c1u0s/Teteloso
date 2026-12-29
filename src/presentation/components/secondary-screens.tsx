@@ -8,7 +8,7 @@ import {
   Info, LayoutGrid, ListTodo, Moon, Palette, Pencil, Plus, Settings, Shield, Star, Sun,
   Tag, Trash2, TrendingUp, Video, X,
 } from "lucide-react";
-import type { CalendarEventDto, CalendarEventInput, DashboardDto, NotificationDto } from "@/domain/dashboard-dto";
+import type { BackupRecordDto, CalendarEventDto, CalendarEventInput, DashboardDto, NotificationDto } from "@/domain/dashboard-dto";
 import {
   addHoursToLocalInput, computeAgendaHourBounds, defaultEventSlot,
   formatDayMonth as formatDayMonthDate, formatFullDateTimePtBr,
@@ -439,7 +439,7 @@ function NotificationRow({ item, selected, onSelect }: { item: NotificationDto; 
       </span>
       <span className={`notification-tag tone-${visual.tone}`}>{visual.label}</span>
       <time className="notification-time">{time}</time>
-      <i className={`unread-indicator ${item.isRead ? "is-read" : ""}`} aria-label={item.isRead ? "Lida" : "Não lida"} />
+      <i className={`unread-indicator ${item.isRead ? "is-read" : ""}`} aria-hidden="true" title={item.isRead ? "Lida" : "Não lida"} />
     </button>
   );
 }
@@ -615,6 +615,11 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
   const [loaded, setLoaded] = useState(false);
   const [testingNotification, setTestingNotification] = useState(false);
   const [notificationFeedback, setNotificationFeedback] = useState<string | null>(null);
+  const [backups, setBackups] = useState<BackupRecordDto[]>([]);
+  const [backupPassphrase, setBackupPassphrase] = useState("");
+  const [backupConfirm, setBackupConfirm] = useState("");
+  const [creatingBackup, setCreatingBackup] = useState(false);
+  const [backupFeedback, setBackupFeedback] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   useEffect(() => {
     try {
       const saved = localStorage.getItem("teteloso.preferences");
@@ -626,6 +631,9 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
     void gateway.getMinimizeToTray()
       .then((enabled) => setPreferences((current) => ({ ...current, minimizeToTray: enabled })))
       .catch(() => { /* Keep local fallback when backend preference is unavailable. */ });
+    void gateway.listBackups()
+      .then((records) => setBackups(records))
+      .catch(() => { /* Keep empty history when backend backup telemetry is unavailable. */ });
     setLoaded(true);
   }, [gateway]);
   useEffect(() => {
@@ -677,6 +685,38 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
       );
     } finally {
       setTestingNotification(false);
+    }
+  };
+  const handleCreateBackup = async (event: FormEvent) => {
+    event.preventDefault();
+    setBackupFeedback(null);
+    if (backupPassphrase.trim().length < 12) {
+      setBackupFeedback({ kind: "error", text: "A frase-chave de recuperação deve ter pelo menos 12 caracteres." });
+      return;
+    }
+    if (backupPassphrase !== backupConfirm) {
+      setBackupFeedback({ kind: "error", text: "As frases-chave informadas não conferem." });
+      return;
+    }
+    const secret = backupPassphrase;
+    setBackupPassphrase("");
+    setBackupConfirm("");
+    setCreatingBackup(true);
+    try {
+      const created = await gateway.createEncryptedBackup(secret);
+      setBackups((current) => [created, ...current.filter((item) => item.id !== created.id)].slice(0, 10));
+      await onNotificationsChanged();
+      setBackupFeedback({
+        kind: "success",
+        text: `Backup criptografado criado: ${created.fileName}. Guarde sua frase-chave em local seguro.`,
+      });
+    } catch (error) {
+      setBackupFeedback({
+        kind: "error",
+        text: extractTauriErrorMessage(error, "Não foi possível criar o backup criptografado."),
+      });
+    } finally {
+      setCreatingBackup(false);
     }
   };
   const tabIcons = { Geral: Settings, Notificações: Bell, Aparência: Palette, Privacidade: Shield, Backup: HardDrive };
@@ -742,7 +782,7 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
               }}
             ><Code2 size={14} /> GitHub</a>
           </div>
-          <button className="secondary-action about-update-button" disabled title="Verificação de atualizações ainda não está disponível nesta versão.">Verificar Atualizações</button>
+          <button className="secondary-action about-update-button" disabled title="Verificação de atualizações ainda não está disponível nesta versão." type="button">Verificar Atualizações</button>
         </section>
       </div>
     </div>}
@@ -767,7 +807,70 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
     )}
     {tab === "Aparência" && <section className="panel settings-panel"><div className="panel-heading"><h2>Tema e Aparência</h2></div><p className="settings-footnote">As opções selecionadas ficam salvas neste dispositivo.</p><div className="appearance-row"><span>Tema</span><div className="choice-group">{(["Claro", "Escuro", "Automático"] as const).map((theme) => <button className={preferences.theme === theme ? "chosen" : ""} key={theme} onClick={() => setPreferences((current) => ({ ...current, theme }))} type="button">{theme}</button>)}</div></div><div className="appearance-row"><span>Cor Principal</span><div className="color-choices">{accentColors.map((color) => <button aria-label={`Selecionar cor ${color}`} aria-pressed={preferences.accent === color} className={preferences.accent === color ? "chosen" : ""} key={color} onClick={() => setPreferences((current) => ({ ...current, accent: color }))} style={{ "--swatch": color } as React.CSSProperties} type="button" />)}</div></div></section>}
     {tab === "Privacidade" && <section className="panel settings-panel"><div className="panel-heading"><h2>Privacidade</h2></div><p className="settings-footnote">Seus dados de tarefas permanecem no dispositivo e são armazenados no banco de dados local criptografado.</p><div className="about-health"><span>Banco de dados</span><strong className={health.databaseStatus === "available" ? "positive" : "negative"}>{health.databaseStatus === "available" ? "DISPONÍVEL" : "INDISPONÍVEL"}</strong></div></section>}
-    {tab === "Backup" && <section className="panel settings-panel"><div className="panel-heading"><h2>Backup Local</h2></div><div className="about-health"><span>Último backup</span><strong>{health.lastBackup ?? "Sem registro"}</strong></div><p className="settings-footnote">Os backups são gerenciados pelo aplicativo desktop.</p></section>}
+    {tab === "Backup" && (
+      <section className="panel settings-panel">
+        <div className="panel-heading"><h2>Backup Local Criptografado</h2></div>
+        <div className="about-health"><span>Último backup</span><strong>{health.lastBackup ?? "Sem registro"}</strong></div>
+        <p className="settings-footnote">
+          Exporte uma cópia criptografada com SQLCipher protegida por uma frase-chave de recuperação (mínimo de 12 caracteres). A frase-chave nunca é salva ou exibida pelo aplicativo.
+        </p>
+        <form className="backup-form" onSubmit={(event) => void handleCreateBackup(event)}>
+          <label className="backup-field">
+            <span>Frase-chave de recuperação</span>
+            <input
+              type="password"
+              autoComplete="new-password"
+              minLength={12}
+              placeholder="Mínimo de 12 caracteres"
+              value={backupPassphrase}
+              onChange={(event) => setBackupPassphrase(event.target.value)}
+              disabled={creatingBackup}
+              required
+            />
+          </label>
+          <label className="backup-field">
+            <span>Confirmar frase-chave</span>
+            <input
+              type="password"
+              autoComplete="new-password"
+              minLength={12}
+              placeholder="Repita a frase-chave"
+              value={backupConfirm}
+              onChange={(event) => setBackupConfirm(event.target.value)}
+              disabled={creatingBackup}
+              required
+            />
+          </label>
+          <div className="setting-action-row">
+            <span className="settings-footnote">Salvo no diretório isolado de backups do aplicativo com permissão restrita (0600 em Unix).</span>
+            <button className="primary-cta" disabled={creatingBackup} type="submit">
+              <HardDrive size={15} /> {creatingBackup ? "Exportando…" : "Criar backup criptografado"}
+            </button>
+          </div>
+        </form>
+        {backupFeedback && (
+          <p className={backupFeedback.kind === "error" ? "error-message" : "success-message"} role={backupFeedback.kind === "error" ? "alert" : "status"}>
+            {backupFeedback.text}
+          </p>
+        )}
+        {backups.length > 0 && (
+          <div className="backup-history">
+            <h3>Backups recentes</h3>
+            <ul>
+              {backups.map((item) => (
+                <li key={item.id}>
+                  <span>{item.fileName}</span>
+                  <small>{item.completedAt} • {item.status === "completed" ? "Concluído" : "Falhou"}</small>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <p className="settings-footnote">
+          Recuperação: caso troque de máquina ou perca o chaveiro do SO, abra o arquivo `.sqlite3` exportado com SQLCipher usando sua frase-chave de recuperação ou substitua o banco local após re-criptografá-lo com a chave do novo dispositivo (detalhes em `ADR 0009`).
+        </p>
+      </section>
+    )}
   </div>;
 }
 

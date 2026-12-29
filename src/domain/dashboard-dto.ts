@@ -74,6 +74,13 @@ export interface SystemHealthDto {
   appVersion: string;
 }
 
+export interface BackupRecordDto {
+  id: string;
+  completedAt: string;
+  status: "completed" | "failed" | string;
+  fileName: string;
+}
+
 export interface DashboardDto {
   totalTasks: number;
   completedTasks: number;

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  BackupRecordDto,
   CalendarEventDto,
   CalendarEventInput,
   CreateTaskInput,
@@ -147,5 +148,13 @@ export class TauriDashboardGateway implements DashboardGateway {
 
   async syncDueNotifications(): Promise<number> {
     return invokeCommand<number>("sync_due_notifications");
+  }
+
+  async createEncryptedBackup(passphrase: string): Promise<BackupRecordDto> {
+    return invokeCommand<BackupRecordDto>("create_encrypted_backup", { passphrase });
+  }
+
+  async listBackups(): Promise<BackupRecordDto[]> {
+    return invokeCommand<BackupRecordDto[]>("list_backups");
   }
 }

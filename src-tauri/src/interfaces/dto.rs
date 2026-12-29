@@ -87,6 +87,10 @@ impl CommandErrorDto {
                 code: "INVALID_EVENT_SCHEDULE",
                 message: "O intervalo de data/horário ou o lembrete do evento é inválido.".into(),
             },
+            DomainError::InvalidBackupPassphrase => Self {
+                code: "INVALID_BACKUP_PASSPHRASE",
+                message: "A frase-chave de recuperação deve ter pelo menos 12 caracteres.".into(),
+            },
         }
     }
 
@@ -229,6 +233,29 @@ pub struct SystemHealthDto {
     pub database_status: String,
     pub last_backup: Option<String>,
     pub app_version: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupRecordDto {
+    pub id: String,
+    pub completed_at: String,
+    pub status: String,
+    pub file_name: String,
+}
+
+impl BackupRecordDto {
+    pub fn from_record_at(
+        record: crate::application::ports::BackupRecord,
+        now: NaiveDateTime,
+    ) -> Self {
+        Self {
+            id: record.id,
+            completed_at: format_timestamp(&record.completed_at, now),
+            status: record.status,
+            file_name: record.file_name,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
