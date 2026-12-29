@@ -862,7 +862,7 @@ mod tests {
                 CalendarEventInput {
                     title: "Daily".into(),
                     category: "Trabalho".into(),
-                    description: None,
+                    description: Some("Alinhamento rápido da sprint".into()),
                     starts_at: "2025-05-24T14:00:00".into(),
                     ends_at: "2025-05-24T15:00:00".into(),
                     reminder_minutes: Some(30),
@@ -875,7 +875,10 @@ mod tests {
             .list_notifications()
             .unwrap()
             .iter()
-            .any(|item| item.title == "Evento agendado: Daily" && item.category == "Agenda"));
+            .any(|item| item.title == "Evento agendado • Trabalho"
+                && item.message.contains("Daily")
+                && item.message.contains("Lembrete 30 min antes")
+                && item.category == "Agenda"));
 
         let check_time = chrono::NaiveDate::from_ymd_opt(2025, 5, 24)
             .unwrap()
@@ -888,15 +891,17 @@ mod tests {
         );
         let first_batch = evaluator.execute_at(check_time).unwrap();
         assert_eq!(first_batch.len(), 3);
-        assert!(first_batch
-            .iter()
-            .any(|n| n.severity == Severity::Error && n.title.contains("Enviar relatório")));
-        assert!(first_batch
-            .iter()
-            .any(|n| n.severity == Severity::Warning && n.title.contains("Revisar código")));
-        assert!(first_batch
-            .iter()
-            .any(|n| n.category == "Agenda" && n.title.contains("Lembrete: Daily")));
+        assert!(first_batch.iter().any(|n| n.severity == Severity::Error
+            && n.title.contains("Tarefa atrasada")
+            && n.message.contains("Enviar relatório")
+            && n.message.contains("Progresso: 0%")));
+        assert!(first_batch.iter().any(|n| n.severity == Severity::Warning
+            && n.title.contains("Prazo em 15 min")
+            && n.message.contains("Revisar código")));
+        assert!(first_batch.iter().any(|n| n.category == "Agenda"
+            && n.title == "Em 25 min: Daily"
+            && n.message.contains("Trabalho • 14:00 – 15:00")
+            && n.message.contains("Alinhamento rápido da sprint")));
 
         // Second run must NOT duplicate notifications, even if the user deletes one.
         notice_repo.delete_notification(&first_batch[0].id).unwrap();
@@ -915,14 +920,16 @@ mod tests {
             .unwrap();
         let rescheduled_batch = evaluator.execute_at(rescheduled_time).unwrap();
         assert_eq!(rescheduled_batch.len(), 1);
-        assert!(rescheduled_batch[0].title.contains("Lembrete: Daily"));
+        assert_eq!(rescheduled_batch[0].title, "Em 29 min: Daily");
 
-        // Completing a task emits a success notification once.
+        // Completing a task emits a success notification once with category and priority details.
         let (_, completed_notice) = UpdateTaskProgress::new(task_repo)
             .execute_at_with_notification("t-soon", 100, &notice_repo, check_time)
             .unwrap();
         let completed_notice = completed_notice.unwrap();
         assert_eq!(completed_notice.severity, Severity::Success);
-        assert!(completed_notice.title.contains("Revisar código"));
+        assert_eq!(completed_notice.title, "Tarefa concluída • Trabalho");
+        assert!(completed_notice.message.contains("Revisar código"));
+        assert!(completed_notice.message.contains("100%"));
     }
 }

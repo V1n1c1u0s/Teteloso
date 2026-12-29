@@ -186,8 +186,8 @@ pub fn send_test_notification<R: Runtime>(
     let now = state.now();
     let notification = Notification {
         id: uuid::Uuid::new_v4().to_string(),
-        title: "Notificação de teste".into(),
-        message: "As notificações do Teteloso estão ativas e funcionando.".into(),
+        title: "Teteloso • Notificações ativas".into(),
+        message: "Os alertas nativos do sistema estão prontos para avisar sobre prazos de tarefas, atrasos e lembretes da agenda.".into(),
         category: "Sistema".into(),
         severity: Severity::Info,
         is_read: false,
