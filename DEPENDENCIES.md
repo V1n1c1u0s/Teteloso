@@ -15,8 +15,9 @@
 - **Bundled UI Fonts** — `@fontsource/inter` (primary UI font) and `@fontsource/barlow-condensed` (Dashboard display accents); zero runtime font CDN required.
 - **UI Iconography** — `lucide-react` for consistent vector UI icons.
 - **Playwright (`@playwright/test`)** — Development-only browser screenshots and E2E flows (`npm --prefix src run test:e2e`); install Chromium with `cd src && npx playwright install chromium`.
+- **Biome (`@biomejs/biome`)** — Fast frontend linter configured in `src/biome.json` (`npm --prefix src run lint`) and enforced in CI.
 - **sharp** — Development-only reference screenshot comparison (`npm --prefix src run compare:references`) and desktop/tray icon generation (`node infra/brand/build-app-icons.mjs`).
-- **Encrypted SQLite (`rusqlite` with `bundled-sqlcipher-vendored-openssl`)** — Local-first persistence with versioned migrations (`v1`–`v4+`) and startup key validation.
+- **Encrypted SQLite (`rusqlite` `0.44` with `bundled-sqlcipher-vendored-openssl`)** — Local-first persistence with versioned migrations (`v1`–`v5`), fail-closed downgrade guard, encrypted pre-migration snapshots, `CHECK` constraints, and passphrase-protected `sqlcipher_export` backups.
 - **OS Credential Store (`keyring`)** — Database encryption keys stored via native persistent backends (`apple-native` on macOS/iOS, `windows-native` on Windows, `linux-native-sync-persistent` + `crypto-rust` on Linux). No plaintext key fallback is supported.
 - **Native Desktop Integrations (Rust crates):**
   - `tauri` (`tray-icon`, `image-png`), `tauri-plugin-notification`, and `tauri-plugin-opener` for cross-platform notifications, Menu Bar tray support, and allowlisted external browser opening.
