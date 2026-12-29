@@ -39,6 +39,10 @@
       "icons/icon.png"
     ],
     "targets": "all",
-    "category": "Productivity"
+    "category": "Productivity",
+    "macOS": {
+      "signingIdentity": "-",
+      "hardenedRuntime": false
+    }
   }
 }

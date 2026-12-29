@@ -209,14 +209,16 @@ mod macos {
         let granted = match auth_rx.recv_timeout(Duration::from_secs(30)) {
             Ok(Ok(value)) => value,
             Ok(Err(error)) => {
-                return Err(ApplicationError::Repository(format!(
-                    "Falha ao verificar permissão de notificações do macOS: {error}"
-                )))
+                eprintln!(
+                    "macOS UNUserNotificationCenter authorization failed ({error}); falling back to legacy notifier"
+                );
+                return Ok(false);
             }
             Err(_) => {
-                return Err(ApplicationError::Repository(
-                    "Tempo esgotado aguardando permissão de notificações do macOS.".into(),
-                ))
+                eprintln!(
+                    "macOS UNUserNotificationCenter authorization timed out; falling back to legacy notifier"
+                );
+                return Ok(false);
             }
         };
 
