@@ -12,15 +12,18 @@ use std::{
 
 use chrono::{Local, NaiveDateTime};
 use infrastructure::{
-    persistence::encrypted_sqlite::EncryptedDatabase,
-    security::database_key::{DatabaseKeyProvider, OsDatabaseKeyProvider},
+    persistence::encrypted_sqlite::EncryptedDatabase, security::database_key::DatabaseKeyProvider,
 };
 use interfaces::state::AppState;
 use tauri::Manager;
 use zeroize::Zeroize;
 
+#[cfg(not(debug_assertions))]
+use infrastructure::security::database_key::OsDatabaseKeyProvider;
 #[cfg(debug_assertions)]
-use infrastructure::security::database_key::TestProfileDatabaseKeyProvider;
+use infrastructure::security::database_key::{
+    DevDatabaseKeyProvider, TestProfileDatabaseKeyProvider,
+};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -49,7 +52,7 @@ pub fn run() {
             let database_path = if let Some(profile) = requested_profile.as_deref() {
                 test_profile_database_path(&app_data_dir, profile, reset_requested)?
             } else {
-                app_data_dir.join("teteloso.sqlite3")
+                debug_database_path(&app_data_dir)?
             };
             #[cfg(not(debug_assertions))]
             let database_path = app_data_dir.join("teteloso.sqlite3");
@@ -63,7 +66,7 @@ pub fn run() {
                     provider.get_or_create_key()
                 }
             } else {
-                let provider = OsDatabaseKeyProvider;
+                let provider = DevDatabaseKeyProvider;
                 if database_path.exists() {
                     provider.get_existing_key()
                 } else {
@@ -165,6 +168,43 @@ fn read_test_clock() -> Result<NaiveDateTime, std::io::Error> {
 }
 
 #[cfg(debug_assertions)]
+fn debug_database_path(app_data_dir: &Path) -> Result<PathBuf, std::io::Error> {
+    fs::create_dir_all(app_data_dir)?;
+    let canonical_app_data = fs::canonicalize(app_data_dir)?;
+    let production_database = canonical_app_data.join("teteloso.sqlite3");
+    let dev_dir = canonical_app_data.join("dev");
+    if dev_dir.exists() && fs::symlink_metadata(&dev_dir)?.file_type().is_symlink() {
+        return Err(std::io::Error::other(
+            "debug database directory cannot be a symlink",
+        ));
+    }
+    fs::create_dir_all(&dev_dir)?;
+    let canonical_dev = fs::canonicalize(&dev_dir)?;
+    if !canonical_dev.starts_with(&canonical_app_data) || canonical_dev == canonical_app_data {
+        return Err(std::io::Error::other(
+            "debug database directory resolved outside its isolated path",
+        ));
+    }
+    let database = canonical_dev.join("teteloso-dev.sqlite3");
+    if database.exists() {
+        let metadata = fs::symlink_metadata(&database)?;
+        if metadata.file_type().is_symlink()
+            || !fs::canonicalize(&database)?.starts_with(&canonical_dev)
+        {
+            return Err(std::io::Error::other(
+                "debug database cannot be a symlink or resolve outside its isolated directory",
+            ));
+        }
+    }
+    if database == production_database {
+        return Err(std::io::Error::other(
+            "refusing to open the production database from a debug build",
+        ));
+    }
+    Ok(database)
+}
+
+#[cfg(debug_assertions)]
 fn test_profile_database_path(
     app_data_dir: &Path,
     profile: &str,
@@ -221,10 +261,39 @@ fn test_profile_database_path(
 
 #[cfg(all(test, debug_assertions))]
 mod test_profile_tests {
-    use super::{test_profile_database_path, TestProfileDatabaseKeyProvider};
+    use super::{debug_database_path, test_profile_database_path, TestProfileDatabaseKeyProvider};
     use crate::infrastructure::persistence::encrypted_sqlite::EncryptedDatabase;
     use std::{env, fs, path::PathBuf};
     use zeroize::Zeroize;
+
+    #[test]
+    fn debug_default_database_path_is_isolated_from_production() {
+        let app_data = tempfile::tempdir().unwrap();
+        let production_db = fs::canonicalize(app_data.path())
+            .unwrap()
+            .join("teteloso.sqlite3");
+        let dev_db = debug_database_path(app_data.path()).unwrap();
+
+        assert_ne!(dev_db, production_db);
+        assert_eq!(
+            dev_db.file_name().and_then(|name| name.to_str()),
+            Some("teteloso-dev.sqlite3")
+        );
+        assert!(dev_db.parent().unwrap().ends_with("dev"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn debug_database_path_rejects_symlinks_pointing_to_production() {
+        let app_data = tempfile::tempdir().unwrap();
+        let production_db = app_data.path().join("teteloso.sqlite3");
+        fs::write(&production_db, b"production-placeholder").unwrap();
+        let dev_dir = app_data.path().join("dev");
+        fs::create_dir_all(&dev_dir).unwrap();
+        std::os::unix::fs::symlink(&production_db, dev_dir.join("teteloso-dev.sqlite3")).unwrap();
+
+        assert!(debug_database_path(app_data.path()).is_err());
+    }
 
     #[test]
     fn profile_path_isolated_and_reset_scoped_to_named_test_profile() {

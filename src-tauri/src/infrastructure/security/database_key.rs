@@ -1,6 +1,10 @@
 use std::fmt;
 
 const KEYCHAIN_SERVICE: &str = "com.teteloso.desktop";
+#[cfg(debug_assertions)]
+const DEV_KEYCHAIN_SERVICE: &str = "com.teteloso.desktop.dev";
+#[cfg(debug_assertions)]
+const TEST_PROFILE_KEYCHAIN_SERVICE: &str = "com.teteloso.desktop.test-profile";
 const KEYCHAIN_ACCOUNT: &str = "database-encryption-key";
 
 pub trait CredentialStore {
@@ -50,6 +54,25 @@ impl OsDatabaseKeyProvider {
 }
 
 #[cfg(debug_assertions)]
+pub struct DevDatabaseKeyProvider;
+
+#[cfg(debug_assertions)]
+impl DevDatabaseKeyProvider {
+    pub fn get_existing_key(&self) -> Result<String, KeyStoreError> {
+        let store = KeyringCredentialStore::for_dev()?;
+        get_existing_key_with(&store)
+    }
+}
+
+#[cfg(debug_assertions)]
+impl DatabaseKeyProvider for DevDatabaseKeyProvider {
+    fn get_or_create_key(&self) -> Result<String, KeyStoreError> {
+        let store = KeyringCredentialStore::for_dev()?;
+        get_or_create_key_with(&store)
+    }
+}
+
+#[cfg(debug_assertions)]
 pub struct TestProfileDatabaseKeyProvider {
     profile: String,
 }
@@ -86,8 +109,15 @@ impl KeyringCredentialStore {
     }
 
     #[cfg(debug_assertions)]
+    fn for_dev() -> Result<Self, KeyStoreError> {
+        let entry = keyring::Entry::new(DEV_KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
+            .map_err(|_| KeyStoreError::Unavailable)?;
+        Ok(Self { entry })
+    }
+
+    #[cfg(debug_assertions)]
     fn for_test_profile(profile: &str) -> Result<Self, KeyStoreError> {
-        let entry = keyring::Entry::new("com.teteloso.desktop.test-profile", profile)
+        let entry = keyring::Entry::new(TEST_PROFILE_KEYCHAIN_SERVICE, profile)
             .map_err(|_| KeyStoreError::Unavailable)?;
         Ok(Self { entry })
     }
@@ -231,5 +261,19 @@ mod tests {
 
         assert_eq!(first_key, persisted_key);
         assert_eq!(version, 4);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_and_test_keyring_services_are_distinct_from_production() {
+        assert_ne!(super::DEV_KEYCHAIN_SERVICE, super::KEYCHAIN_SERVICE);
+        assert_ne!(
+            super::TEST_PROFILE_KEYCHAIN_SERVICE,
+            super::KEYCHAIN_SERVICE
+        );
+        assert_ne!(
+            super::DEV_KEYCHAIN_SERVICE,
+            super::TEST_PROFILE_KEYCHAIN_SERVICE
+        );
     }
 }
