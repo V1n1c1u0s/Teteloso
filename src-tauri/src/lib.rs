@@ -198,18 +198,16 @@ pub fn run() {
                     tauri::RunEvent::Ready => {
                         apply_macos_dock_icon();
                     }
-                    tauri::RunEvent::ExitRequested { api, .. } => {
-                        if !should_terminate_app(app_handle) {
-                            api.prevent_exit();
-                        }
+                    tauri::RunEvent::ExitRequested { api, .. }
+                        if !should_terminate_app(app_handle) =>
+                    {
+                        api.prevent_exit();
                     }
                     tauri::RunEvent::Reopen {
-                        has_visible_windows,
+                        has_visible_windows: false,
                         ..
                     } => {
-                        if !has_visible_windows {
-                            show_main_window(app_handle);
-                        }
+                        show_main_window(app_handle);
                     }
                     _ => {}
                 }
@@ -288,8 +286,6 @@ fn setup_macos_app_menu<R: tauri::Runtime>(
 
 #[cfg(target_os = "macos")]
 fn install_macos_terminate_guard<F: Fn() -> bool + Send + Sync + 'static>(should_terminate: F) {
-    use std::ffi::c_char;
-
     use objc2::{
         ffi::{class_addMethod, object_getClass},
         runtime::{AnyClass, AnyObject, Imp, Sel},
@@ -319,6 +315,9 @@ fn install_macos_terminate_guard<F: Fn() -> bool + Send + Sync + 'static>(should
         let app = NSApplication::sharedApplication(mtm);
         if let Some(delegate) = app.delegate() {
             let delegate_ptr = &*delegate as *const _ as *const AnyObject;
+            // SAFETY: Executing on the macOS main thread (`MainThreadMarker::new()` succeeded).
+            // `delegate_ptr` points to a live Objective-C delegate object; `application_should_terminate`
+            // matches AppKit's `NSApplicationTerminateReply (*)(id, SEL, NSApplication*)` ABI (`Q@:@`).
             unsafe {
                 let cls = object_getClass(delegate_ptr) as *mut AnyClass;
                 if !cls.is_null() {
@@ -326,7 +325,7 @@ fn install_macos_terminate_guard<F: Fn() -> bool + Send + Sync + 'static>(should
                         extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize,
                         Imp,
                     >(application_should_terminate);
-                    let types = b"Q@:@\0".as_ptr() as *const c_char;
+                    let types = c"Q@:@".as_ptr();
                     let _ = class_addMethod(cls, sel!(applicationShouldTerminate:), imp, types);
                 }
             }
@@ -344,6 +343,7 @@ fn apply_macos_dock_icon() {
         let app = NSApplication::sharedApplication(mtm);
         let data = NSData::with_bytes(include_bytes!("../icons/icon.png"));
         if let Some(app_icon) = NSImage::initWithData(NSImage::alloc(), &data) {
+            // SAFETY: Executing on the macOS main thread with a valid retained `NSImage`.
             unsafe { app.setApplicationIconImage(Some(&app_icon)) };
         }
     }
