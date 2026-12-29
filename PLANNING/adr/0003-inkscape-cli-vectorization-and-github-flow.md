@@ -13,3 +13,7 @@ The flame-free cyclops genie mascot needs a clean, transparent `.svg` asset for 
 ## Consequences
 - Vector asset generation is scriptable, repeatable, and testable via `evals/tests/`.
 - Commit history stays clear and filterable across AI setup, docs, assets, tests, and application code.
+
+## Risks / Trade-offs
+- Because Inkscape CLI lacked usable multi-color path tracing in the local environment, the generated `.svg` files embed transparent RGBA PNG artwork rather than editable vector paths (larger file sizes and fixed raster resolution).
+- GitHub Flow without automated CI/PR checks relies on manual discipline to keep `main` green until CI workflows enforce fmt, lint, tests, and audits.

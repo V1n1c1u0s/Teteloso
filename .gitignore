@@ -37,6 +37,10 @@ pnpm-debug.log*
 # Rust / Tauri build output
 src-tauri/target/
 
+# Python
+__pycache__/
+*.py[cod]
+
 # Operating systems and local editors
 .DS_Store
 Thumbs.db
