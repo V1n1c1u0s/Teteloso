@@ -22,3 +22,4 @@
 - Ad-hoc signing (`"-"`) is suitable only for local builds; public distribution requires a Developer ID Application certificate, Hardened Runtime entitlements, and Apple Notarization.
 - Rebuilding an ad-hoc `.app` produces a new `CDHash`, which can cause macOS to re-prompt or reset notification permissions across reinstalls.
 - `cargo tauri dev` continues to rely on the `tauri-plugin-notification` fallback (`com.apple.Terminal`), so native `UNUserNotificationCenter` behavior must still be verified on bundled `.app` builds.
+- `src-tauri/.cargo/config.toml` also wires `src-tauri/scripts/sign-and-run.sh` as a macOS Cargo runner for optional `APPLE_DEV_IDENTITY` dev-binary signing; bundle signing for `.app` outputs is controlled separately by `tauri.conf.json`.

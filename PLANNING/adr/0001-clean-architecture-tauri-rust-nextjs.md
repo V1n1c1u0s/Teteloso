@@ -16,3 +16,8 @@ Structure the application around **Clean Architecture** across Rust (`src-tauri/
 ## Consequences
 - Business rules can be unit-tested in isolation without spinning up Tauri or a real database.
 - UI and transport changes are isolated from domain logic, at the cost of extra mapping layers between boundaries.
+
+## Risks / Trade-offs
+- Additional DTO and gateway boilerplate increases change touchpoints when contracts evolve.
+- Until Task 08 completes, domain structs still derive `serde` and `AppState.connection` remains `pub`, requiring discipline to avoid leaking transport or SQLite concerns into `domain/`.
+- Automatic browser fallback to `InMemoryDashboardGateway` eases UI testing but risks silent unpersisted sessions if Tauri runtime detection ever fails (mitigation tracked in Task 08).

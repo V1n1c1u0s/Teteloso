@@ -114,6 +114,7 @@ mod macos {
 
     impl TetelosoNotificationDelegate {
         fn new() -> Retained<Self> {
+            // SAFETY: `TetelosoNotificationDelegate` inherits directly from `NSObject` with no ivars.
             unsafe { msg_send![Self::alloc(), init] }
         }
     }
@@ -168,6 +169,7 @@ mod macos {
             | UNAuthorizationOptions::Badge;
         let block = RcBlock::new(|_granted: Bool, error: *mut NSError| {
             if !error.is_null() {
+                // SAFETY: `error` was verified non-null and is valid for the duration of the completion handler.
                 let description = unsafe { (&*error).localizedDescription().to_string() };
                 eprintln!("macOS notification authorization request failed: {description}");
             }
@@ -190,6 +192,7 @@ mod macos {
         let auth_tx = Mutex::new(Some(auth_tx));
         let auth_block = RcBlock::new(move |granted: Bool, error: *mut NSError| {
             let outcome = if !error.is_null() {
+                // SAFETY: `error` was verified non-null and is valid for the duration of the completion handler.
                 let description = unsafe { (&*error).localizedDescription().to_string() };
                 Err(description)
             } else {
@@ -246,6 +249,7 @@ mod macos {
         let add_tx = Mutex::new(Some(add_tx));
         let add_block = RcBlock::new(move |error: *mut NSError| {
             let outcome = if !error.is_null() {
+                // SAFETY: `error` was verified non-null and is valid for the duration of the completion handler.
                 let description = unsafe { (&*error).localizedDescription().to_string() };
                 Err(description)
             } else {

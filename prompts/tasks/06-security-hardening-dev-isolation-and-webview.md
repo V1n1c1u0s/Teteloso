@@ -15,6 +15,7 @@ Read and follow:
 - `PICKUP.md`
 - `PLANNING/PLAN.md`
 - `PLANNING/BACKLOG.md`
+- `PLANNING/adr/0004-debug-and-release-storage-isolation.md`
 - `DEPENDENCIES.md`
 - `src-tauri/tauri.conf.json`
 - `src-tauri/build.rs`
@@ -33,7 +34,7 @@ Inspect the working tree before making changes and preserve any unrelated local 
 
 ## Current State
 
-- **S1 (Debug/release data sharing):** In `src-tauri/src/lib.rs`, debug builds without `TETELOSO_TEST_PROFILE` open the same `app_data_dir/teteloso.sqlite3` database and the same `com.teteloso.desktop / database-encryption-key` OS credential entry as release builds.
+- **S1 (Debug/release data sharing) — COMPLETED in PR #7 (`ADR 0004`):** Debug builds without `TETELOSO_TEST_PROFILE` are now isolated to `app_data_dir/dev/teteloso-dev.sqlite3` and `com.teteloso.desktop.dev` (`DevDatabaseKeyProvider`) with fail-closed canonical path and symlink checks. Preserve this isolation and its unit tests intact.
 - **S2 (Dev server exposed on LAN):** `src/package.json` runs `next dev --hostname 0.0.0.0`, exposing source code, source maps, and the dev origin to every host on the local network.
 - **S3 (Permissive CSP):** `src-tauri/tauri.conf.json` sets `script-src 'self' 'unsafe-inline'` and omits `base-uri`, `form-action`, `frame-ancestors`, and `object-src`.
 - **S4 (Implicit IPC and open navigation):** There is no `src-tauri/capabilities/` directory, `build.rs` does not declare an explicit command allowlist, and there is no `on_navigation` guard. External GitHub links in `src/presentation/components/secondary-screens.tsx` use plain `<a target="_blank">` anchors.
@@ -44,14 +45,9 @@ Inspect the working tree before making changes and preserve any unrelated local 
 
 ## Scope
 
-### 1. Isolate debug builds from production data and credentials (S1)
+### 1. Preserve debug/release isolation (S1 — Completed in PR #7)
 
-- In `src-tauri/src/lib.rs` and `src-tauri/src/infrastructure/security/database_key.rs`, configure debug builds (`#[cfg(debug_assertions)]`) without `TETELOSO_TEST_PROFILE` to use:
-  - A separate dev database path (e.g., `app_data_dir/dev/teteloso-dev.sqlite3` or a distinct dev directory) that never collides with the release `app_data_dir/teteloso.sqlite3`.
-  - A separate OS keyring service (e.g., `com.teteloso.desktop.dev`) so debug runs never read or write the production `com.teteloso.desktop` credential entry.
-- Keep existing `TETELOSO_TEST_PROFILE` isolation (`com.teteloso.desktop.test-profile` under `target/teteloso-test-profiles/<profile>`) intact and rejected in release builds.
-- Fail closed if a debug default or test profile path resolves to the production database path.
-- Never silently fall back to an unencrypted database or a hard-coded key.
+- Already implemented in `src-tauri/src/lib.rs` and `src-tauri/src/infrastructure/security/database_key.rs` (`ADR 0004`). Keep `app_data_dir/dev/teteloso-dev.sqlite3`, `com.teteloso.desktop.dev`, `TETELOSO_TEST_PROFILE` rejection in release builds, and all symlink/collision guards intact while completing S6 (`Zeroizing`) below.
 
 ### 2. Restrict the Next.js dev server to loopback (S2)
 
@@ -144,6 +140,12 @@ Run and report the exact output of:
 - Malformed or malicious `teteloso.preferences` values in `localStorage` cannot inject CSS or crash Settings.
 - All automated checks pass, or environment-specific blockers are documented honestly.
 
+## Non-Goals, Stop Conditions & Git Authority
+
+- **Non-Goals:** Do not add database migrations, refactor command concurrency (`Task 08`), or redesign UI layouts.
+- **Stop Conditions:** Stop and report if removing `'unsafe-inline'` from `script-src` breaks Next.js static export hydration without a viable Tauri hash/nonce path, or if a key-format change would break existing encrypted databases.
+- **Git Authority:** Do not commit or push unless explicitly requested.
+
 ## Completion Report
 
-Report files changed, CSP/build verification observations, backwards-compatibility notes for existing encrypted databases, commands/tests executed and their results, and any residual follow-ups. Update `PICKUP.md`, `PLANNING/PLAN.md`, and `PLANNING/BACKLOG.md`.
+Report files changed, CSP/build verification observations, backwards-compatibility notes for existing encrypted databases, commands/tests executed and their results (marking any unrun check `UNVERIFIED`), and any residual follow-ups. Record verification results in `evals/scorecards/` using `evals/scorecards/scorecard-template.md` and update `PICKUP.md`, `PLANNING/PLAN.md`, and `PLANNING/BACKLOG.md`.

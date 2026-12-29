@@ -1,24 +1,29 @@
 # DEPENDENCIES.md — teteloso
 
 ## Required CLI & System Tools
-- **Git** — Version control, branch workflow, and commit history.
-- **Inkscape (CLI)** — Vectorization of raw brand artwork (`data/raw/brand/`) into transparent `.svg` files (`data/processed/brand/` -> `public/assets/brand/`).
-- **FFmpeg (CLI)** — Decode raw mascot images for the Inkscape SVG fallback and transparent-background processing.
-- **Python 3** — Pipeline helpers (`infra/`) and validation tests (`evals/tests/`).
+- **Git** — Version control, GitHub Flow branching, and signed Conventional Commits.
+- **Rust & Cargo (stable, pinned via `rust-toolchain.toml`)** — Desktop backend, domain/application layers, Tauri commands, `rustfmt`, `clippy`, and tests (`src-tauri/`).
+- **Tauri CLI (`^2`)** — Desktop runtime integration, dev runner, and production bundling (`cargo install tauri-cli --version "^2" --locked`).
+- **Node.js (`>= 22.12.0`, enforced via `src/package.json` `engines.node`) & npm** — Frontend tooling, lockfile installs (`npm --prefix src ci`), and build scripts (`src/`).
+- **Python 3** — Brand asset pipeline (`infra/brand/vectorize-mascot.py`) and SVG validation tests (`evals/tests/test_brand_svg.py`).
+- **Inkscape (CLI)** — Brand artwork processing (`data/raw/brand/` -> `data/processed/brand/` -> `public/assets/brand/` & `src/public/assets/brand/`).
+- **FFmpeg (CLI)** — Raw mascot decoding and transparent-background extraction for `infra/brand/vectorize-mascot.py`.
 - **OpenCode CLI** — Agentic coding assistant and repository workflow runner.
 
-## Application Stack (Tauri + Rust + Next.js)
-- **Rust & Cargo** — Desktop backend, domain/application layers, Tauri commands, and tests (`src-tauri/`).
-- **Tauri CLI** — Desktop runtime integration, dev runner, and production bundling.
-- **Node.js & npm/pnpm** — Frontend tooling and build scripts (`src/`).
-- **Next.js & TypeScript** — Desktop dashboard UI (`pt-BR`), typed DTOs, and component layer.
-- **Barlow Condensed (`@fontsource/barlow-condensed`)** — Bundled local UI font used by the reference styles; no runtime font CDN required.
-- **Playwright (`@playwright/test`)** — Development-only browser screenshots and E2E flows (`cd src && npm run test:e2e`); install the Chromium browser with `cd src && npx playwright install chromium`.
-- **sharp** — Development-only cropping, resizing, and pixel-difference summaries for screenshots (`cd src && npm run compare:references`).
-- **Encrypted SQLite** — Local-first persistence with versioned migrations (`v1+`) and startup key validation.
-- **OS credential store** — Database encryption keys are stored with the platform keychain/credential manager (Apple Keychain, Windows Credential Manager, or persistent Secret Service on Linux). Enable `keyring`'s native persistent backend for each target; its mock backend is not acceptable for app builds. No plaintext key fallback is supported.
-- **Synthetic desktop profile** — Debug-only `TETELOSO_TEST_PROFILE` stores test databases under `src-tauri/target/teteloso-test-profiles/` and uses a separate OS credential-store namespace. See `infra/simulation/README.md`; normal launches never seed user databases.
-- **Rust crates** — `keyring` (Apple `apple-native`, Windows `windows-native`, Linux `linux-native-sync-persistent` + `crypto-rust`) for OS-backed credentials, `getrandom` for initial key generation, `zeroize` for clearing the startup key buffer, `uuid` for collision-resistant task/notification IDs, and `chrono` for local date formatting and task deadline rules.
+## Application Stack (Tauri 2 + Rust + Next.js)
+- **Next.js (`^15.5`) & React (`^18.3`) & TypeScript (`strict: true`)** — Static-exported desktop UI (`pt-BR`), typed DTOs, and component layer (`src/`).
+- **Bundled UI Fonts** — `@fontsource/inter` (primary UI font) and `@fontsource/barlow-condensed` (Dashboard display accents); zero runtime font CDN required.
+- **UI Iconography** — `lucide-react` for consistent vector UI icons.
+- **Playwright (`@playwright/test`)** — Development-only browser screenshots and E2E flows (`npm --prefix src run test:e2e`); install Chromium with `cd src && npx playwright install chromium`.
+- **sharp** — Development-only reference screenshot comparison (`npm --prefix src run compare:references`) and desktop/tray icon generation (`node infra/brand/build-app-icons.mjs`).
+- **Encrypted SQLite (`rusqlite` with `bundled-sqlcipher-vendored-openssl`)** — Local-first persistence with versioned migrations (`v1`–`v4+`) and startup key validation.
+- **OS Credential Store (`keyring`)** — Database encryption keys stored via native persistent backends (`apple-native` on macOS/iOS, `windows-native` on Windows, `linux-native-sync-persistent` + `crypto-rust` on Linux). No plaintext key fallback is supported.
+- **Native Desktop Integrations (Rust crates):**
+  - `tauri` (`tray-icon`, `image-png`) and `tauri-plugin-notification` for cross-platform notifications and Menu Bar tray support.
+  - macOS-only `objc2`, `objc2-app-kit`, `objc2-foundation`, `objc2-user-notifications`, and `block2` for native `UNUserNotificationCenter` banners, `Cmd+Q` Dock-hiding lifecycle, and runtime transparent Dock icons (`ADR 0005`, `ADR 0006`).
+  - Core utilities: `getrandom`, `zeroize`, `uuid` (`v4`), `chrono`, `serde`, and `thiserror`.
+- **Synthetic Desktop Profile** — Debug-only `TETELOSO_TEST_PROFILE` stores disposable encrypted databases under `src-tauri/target/teteloso-test-profiles/` using the separate OS credential namespace `com.teteloso.desktop.test-profile`. See `infra/simulation/README.md`; normal launches never seed user databases.
 
 ## Optional / Operational Tools
+- **cargo-deny** — Automated Rust advisory/license checks (enforced in CI via `src-tauri/deny.toml`).
 - **GPG / SSH Key (e.g., YubiKey)** — Commit signing and Git authentication.

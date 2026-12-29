@@ -38,7 +38,7 @@ Run after Tasks 06 and 07 so CI, schema downgrade protection, and IPC error sani
 
 ## Current State
 
-- **A1 (Synchronous commands on the main thread):** All 11 `#[tauri::command]` handlers in `src-tauri/src/interfaces/commands.rs` are synchronous `fn` functions sharing a single `Arc<Mutex<Connection>>`. Slow queries or lock contention freeze the UI thread.
+- **A1 (Synchronous commands on the main thread):** 15 of the 17 `#[tauri::command]` handlers in `src-tauri/src/interfaces/commands.rs` remain synchronous `fn` functions sharing a single `Arc<Mutex<Connection>>` (only `send_test_notification` and `sync_due_notifications` are currently `async fn`). Slow queries or lock contention freeze the UI thread.
 - **A2 (`PRAGMA quick_check` on every dashboard fetch):** `SqliteSystemHealthProvider::get_health` runs `PRAGMA quick_check` on every `get_dashboard` invocation, scaling `O(database size)` on every UI refresh.
 - **A3 (`get_dashboard` god-endpoint):** Every screen reloads the entire task list, calendar event list, notification list, and history aggregates in a single IPC payload.
 - **A4 (Mutex poisoning):** `std::sync::Mutex<Connection>` permanently poisons if any thread panics while holding the lock, rendering the app unusable until restart.
@@ -82,7 +82,7 @@ Run after Tasks 06 and 07 so CI, schema downgrade protection, and IPC error sani
 ### 5. Standardize timestamps to UTC and derive `overdue` dynamically (A7, A8)
 
 - Persist all timestamps (`due_at`, `starts_at`, `ends_at`, `created_at`, `updated_at`, `recorded_at`, `completed_at`) in UTC RFC 3339 format (`YYYY-MM-DDTHH:MM:SSZ`) using `chrono::DateTime<Utc>` in domain and application layers; convert to user local time only in presentation/DTO formatting.
-- Provide a safe, idempotent migration (`v5`) or backward-compatible parser so existing local naive timestamps already stored in encrypted databases are handled cleanly without data loss.
+- Provide a safe, idempotent migration (`v6`, following Task 07's `v5` `CHECK` constraints) or backward-compatible parser so existing local naive timestamps already stored in encrypted databases are handled cleanly without data loss.
 - Compute `TaskStatus::Overdue` dynamically on read using `(progress < 100, due_at < now)` rather than relying on a stale persisted `'overdue'` status value (keep persistence backward-compatible with existing schema rows while normalizing writes to non-derived states or syncing consistently).
 - Preserve deterministic injected test clocks (`TETELOSO_TEST_CLOCK` / fixed clock in tests) using `DateTime<Utc>` / explicit offset parsing.
 
@@ -138,6 +138,12 @@ Run and report the exact output of:
 - Brand SVG assets have a single source of truth synced automatically at build time.
 - All automated checks (Rust, Vitest, Next.js build, Playwright E2E, and brand SVG evals) pass.
 
+## Non-Goals, Stop Conditions & Git Authority
+
+- **Non-Goals:** Do not alter existing migrations `v1`–`v5`, weaken WebView CSP/capabilities from `Task 06`, or redesign screen layouts.
+- **Stop Conditions:** Stop and report if `Task 06` (capabilities/command manifest) or `Task 07` (`v5` schema constraints + downgrade guard) has not yet merged onto the base branch, as this task depends on both.
+- **Git Authority:** Do not commit or push unless explicitly requested.
+
 ## Completion Report
 
-Report concurrency architecture chosen, split IPC command contracts, timestamp migration details, asset sync mechanism, all commands/tests executed and their results, and any remaining follow-ups. Update `PICKUP.md`, `PLANNING/PLAN.md`, and `PLANNING/BACKLOG.md`.
+Report concurrency architecture chosen, split IPC command contracts, timestamp migration details, asset sync mechanism, all commands/tests executed and their results (marking any unrun check `UNVERIFIED`), and any remaining follow-ups. Record verification results in `evals/scorecards/` using `evals/scorecards/scorecard-template.md` and update `PICKUP.md`, `PLANNING/PLAN.md`, and `PLANNING/BACKLOG.md`.

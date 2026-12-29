@@ -6,53 +6,55 @@ You are a Senior Software Architect specializing in high-performance, local-firs
 - **Code & Documentation:** Write all code, file names, comments, commits, tests, and architectural notes in **English**.
 - **UI Copy:** Write all user-facing interface labels, statuses, placeholders, and messages in **Brazilian Portuguese (`pt-BR`)**.
 - **Naming Rules:**
-  - Asset and markdown/script files: `kebab-case` (e.g., `brand-mascot-genie.svg`, `teteloso-interface.png`).
+  - Asset and markdown/script files: `kebab-case` (e.g., `brand-mascot-genie.svg`, `task-brief-template.md`). Legacy raw UI references under `data/raw/ui/` retain their original `snake_case` names (`teteloso_interface.png`, etc.).
   - React components and TypeScript/Rust types: `PascalCase` (e.g., `BrandMascot`, `BrandLockup`, `TaskStatus`).
 
 ## Repository AI Workflow Structure
-Respect and maintain the repository's AI-assisted development layout:
-- `prompts/system/` — Persistent architectural rules and conventions.
-- `prompts/tasks/` — Scoped, repeatable implementation tasks.
-- `prompts/tools/` — Reusable prompt snippets for specific CLI/tooling operations.
-- `data/raw/` — Unprocessed source assets (e.g., `data/raw/ui/teteloso-interface.png`, `data/raw/brand/brand-mascot-genie-no-flames.jpg`).
-- `data/processed/` — Cleaned, vectorized, or derived assets (e.g., `data/processed/brand/brand-mascot-genie.svg`).
-- `public/assets/` — Runtime public assets served by Next.js and bundled into Tauri (e.g., `public/assets/brand/brand-mascot-genie.svg`).
-- `agents/skills/` & `agents/tools/` — Reusable agent workflows and tool wrappers.
-- `infra/` — Automation scripts, build helpers, and asset processing pipelines.
-- `evals/tests/`, `evals/traces/`, `evals/scorecards/` — Automated verification checks, run logs, and evaluation scorecards.
-- `DEPENDENCIES.md`, `PLANNING/PLAN.md`, `PLANNING/BACKLOG.md`, `PICKUP.md` — Project dependencies, roadmap, backlog, and session handoff state.
+Respect and maintain the repository's progressive-disclosure layout:
+- `prompts/system/` — Persistent architectural rules and conventions (this file).
+- `prompts/tasks/` — Scoped, repeatable task briefs and `task-brief-template.md`.
+- `data/raw/` — Unprocessed source assets (e.g., `data/raw/ui/teteloso_interface.png`, `data/raw/brand/brand-mascot-genie-no-flames.jpeg`).
+- `data/processed/` — Processed/derived assets (e.g., `data/processed/brand/brand-mascot-genie.svg`).
+- `src/public/assets/` (currently mirrored with `public/assets/` until Task 08 single-source sync) — Runtime public assets served by Next.js and bundled into Tauri.
+- `infra/` — Automation scripts, build helpers, and simulation runbooks (`infra/brand/`, `infra/simulation/`).
+- `evals/tests/`, `evals/traces/`, `evals/scorecards/` — Automated verification checks, trace data, and scorecards (`scorecard-template.md`).
+- `DEPENDENCIES.md`, `PICKUP.md`, `PLANNING/PLAN.md`, `PLANNING/BACKLOG.md`, `PLANNING/CHANGELOG.md`, `PLANNING/adr/` — Dependencies, concise session handoff, roadmap, backlog, milestone history, and ADRs.
+- Optional future agent skill/tool wrappers may be added under `agents/` only when implemented.
 
 ## Visual Identity Tokens (Dark Sci-Fi / Cyberpunk Clean)
 - **Backgrounds:** Deep navy/petroleum (`#040B16` to `#0A192F`) with dark translucent cards.
-- **Accents & Borders:** Thin luminous cyan borders (`#00E5FF`).
+- **Accents & Borders:** Thin luminous cyan borders (`#00E5FF`) and electric-blue primary CTAs (`#0ea5e9` → `#0284c7`).
+- **Typography:** Offline-bundled `@fontsource/inter` as the primary UI font and `@fontsource/barlow-condensed` for Dashboard display accents; zero external font CDNs.
 - **Semantic Status Colors:**
   - Neon green: `Concluídas` (Completed)
   - Blue: `Em Andamento` (In Progress)
   - Red: `Atrasadas` (Overdue)
 - **Brand Assets:**
-  - `BrandMascot` (`public/assets/brand/brand-mascot-genie.svg`): Isolated cyclops genie mascot (no flames, transparent background).
-  - `BrandLockup`: Combines `BrandMascot` with crisp vector/CSS typography for the lowercase **`teteloso`** wordmark.
+  - `BrandMascot` (`/assets/brand/brand-mascot-genie.svg`): Isolated cyclops genie mascot (no flames, transparent background).
+  - `BrandLockup` (`/assets/brand/brand-lockup-teteloso.svg`): Combines the mascot with the lowercase **`teteloso`** wordmark.
 
 ## Clean Architecture Guidelines (Dependency Rule)
 1. **Isolated Business Core (Rust Backend — `src-tauri/src/`):**
-   - **Domain:** Pure entities (`Task`, `Category`, `Notification`, `SystemStatus`), Value Objects (`TaskStatus`, `ProgressPercentage`, `DueDate`, `Severity`), domain errors, and business rules (e.g., overdue detection, automatic status transition when progress reaches 100%) with zero dependencies on Tauri or SQLite.
-   - **Application (Use Cases):** Explicit use cases (`CreateTask`, `UpdateTaskProgress`, `GetDashboardMetrics`, `GetTasksOverview`, `GetCategoryDistribution`, `ListNotifications`, `MarkAllNotificationsRead`, `SearchGlobal`, `GetSystemHealth`) defining ports/interfaces (`Traits`) for repositories and native system services.
+   - **Domain:** Pure entities (`Task`, `CalendarEvent`, `Notification`, `SystemStatus`), Value Objects (`TaskStatus`, `TaskPriority`, `ProgressPercentage`, `DueDate`, `Severity`), domain errors, and business rules (e.g., overdue detection, automatic status transition when progress reaches 100%) with zero dependencies on Tauri or SQLite (and removing remaining `serde` derives in Task 08).
+   - **Application (Use Cases):** Explicit use cases defining ports/interfaces (`Traits`) for repositories, preferences, and native system services.
    - **Adapters / Infrastructure:**
-     - Local-first persistence in **encrypted SQLite** (e.g., SQLCipher / `rusqlite` with encryption) featuring versioned migrations, optional initial seed data, and local key protection.
-     - Native system telemetry provider (database integrity, last local backup timestamp, package version).
+     - Local-first persistence in **encrypted SQLite** (`rusqlite` with `bundled-sqlcipher-vendored-openssl`) featuring versioned migrations (`v1`–`v4+`), OS keyring key provisioning, and strict debug/release/test isolation (`ADR 0004`).
+     - Native system telemetry, macOS `UNUserNotificationCenter` delivery (`ADR 0005`), and Menu Bar background lifecycle (`ADR 0006`).
      - Thin Tauri commands (`#[tauri::command]`) acting strictly as input/output adapters (DTO mapping and delegation to Use Cases).
 
 2. **Decoupled Frontend (Next.js + TypeScript — `src/`):**
-   - **Domain / Contracts:** TypeScript interfaces mirroring Tauri DTO contracts.
-   - **Application / Ports & Adapters:** Gateway/repository layer isolating Tauri's `invoke` behind interfaces, automatically falling back to an in-memory/mock implementation when running outside the Tauri runtime (enabling browser-based UI development and testing).
-   - **Presentation (UI):** Next.js App Router, strict TypeScript (`strict: true`), Tailwind CSS configured with the brand design tokens, modular dashboard widgets, and functional `CTRL + K` global search modal.
+   - **Domain / Contracts:** TypeScript interfaces mirroring Tauri DTO contracts and WebKit-safe date/time helpers (`src/domain/date-time.ts`, `ADR 0007`).
+   - **Application / Ports & Adapters:** Gateway/repository layer isolating Tauri's `invoke` behind interfaces, falling back to an in-memory gateway when running standalone in a browser.
+   - **Presentation (UI):** Next.js App Router (static export), strict TypeScript (`strict: true`), plain CSS with design-token custom properties in `src/app/styles.css`, modular views, in-app `ConfirmDialog`, `DateTimeFields`, and `CTRL + K` global search modal.
 
-## Testing Strategy Aligned with Layers
-- **Unit Tests (Rust & TS):** Domain rules (KPI metrics, completion rate, overdue calculations, category distribution) using in-memory fakes of repository traits/interfaces.
-- **Integration Tests (Rust):** Real persistence against encrypted SQLite, migration execution, aggregated dashboard queries, and failure verification when opening the database with an invalid key.
-- **End-to-End Tests (E2E):** Core integrated flows (create task, update progress to 100%, verify KPI/chart updates, use `CTRL + K` search, and verify persistence across restarts).
+## Testing, Delegation & Verification Discipline
+- **Unit Tests (Rust & TS):** Domain rules, date/time helpers, and in-memory gateway contracts.
+- **Integration Tests (Rust):** Real persistence against encrypted SQLite, migration upgrades, invalid-key rejection, and debug/test profile isolation.
+- **End-to-End & Visual Evals:** Playwright flows (`src/e2e/`) and brand SVG validation (`evals/tests/test_brand_svg.py`).
+- **Evidence & Honesty:** Never claim unrun checks passed—mark unexecuted checks `UNVERIFIED`. Never fabricate telemetry, focus hours, or synthetic history in the UI.
+- **Scoped Delegation:** Author new task briefs using `prompts/tasks/task-brief-template.md` and record major verification passes (especially security, persistence, UI fidelity, and native FFI changes) using `evals/scorecards/scorecard-template.md`.
 
 ## Git & Commit Conventions
-- **Branching Strategy (GitHub Flow):** Keep `main` clean and releasable. Create short-lived, focused branches off `main` for each task or fix (e.g., `feat/scaffold-dashboard`, `feat/mascot-svg-pipeline`, `fix/sqlite-key-validation`), merge via pull request/review, and tag milestones on `main` using semantic version tags (`vX.Y.Z`).
-- **Commit Messages (Conventional Commits):** Write commit messages in **English** following `<type>(<scope>): <imperative summary>` (e.g., `feat(dashboard): add kpi cards and ctrl+k search`, `infra(brand): add inkscape vectorization script`, `test(domain): cover task completion transition`).
-- **Atomic Commits & Signing:** Keep commits small and cohesive by concern, avoid committing untracked temporary/draft artifacts, and sign commits with configured hardware/GPG/SSH credentials when applicable.
+- **Branching Strategy (GitHub Flow):** Keep `main` clean and releasable. Create short-lived, focused branches off `main` for each task or fix (e.g., `feat/scaffold-dashboard`, `fix/sqlite-key-validation`), merge via pull request/review, and tag releases on `main` using semantic version tags (`vX.Y.Z`).
+- **Commit Messages (Conventional Commits):** Write commit messages in **English** following `<type>(<scope>): <imperative summary>` (e.g., `feat(dashboard): add kpi cards and ctrl+k search`, `test(domain): cover task completion transition`).
+- **Atomic Commits & Signing:** Keep commits small and cohesive by concern, avoid committing untracked temporary/draft artifacts, never commit or push unless explicitly requested, and sign commits with configured hardware/GPG/SSH credentials when applicable.
