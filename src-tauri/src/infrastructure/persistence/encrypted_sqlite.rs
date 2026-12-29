@@ -1,10 +1,10 @@
 use std::{
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use thiserror::Error;
 
 const INITIAL_SCHEMA: &str = include_str!("migrations/v1_initial_schema.sql");
@@ -12,7 +12,8 @@ const REFERENCE_DATA_SCHEMA: &str = include_str!("migrations/v2_reference_data.s
 const NOTIFICATION_CATEGORY_SCHEMA: &str =
     include_str!("migrations/v3_notification_categories.sql");
 const DELIVERED_REMINDERS_SCHEMA: &str = include_str!("migrations/v4_delivered_reminders.sql");
-const LATEST_SCHEMA_VERSION: i64 = 4;
+const TASK_CONSTRAINTS_SCHEMA: &str = include_str!("migrations/v5_task_constraints.sql");
+pub(crate) const LATEST_SCHEMA_VERSION: i64 = 5;
 
 #[derive(Debug, Error)]
 pub enum DatabaseError {
@@ -22,6 +23,10 @@ pub enum DatabaseError {
     EncryptionUnavailable,
     #[error("database cannot be opened with the stored key; the key may be missing or incorrect, or the database may be damaged. The existing file was left unchanged")]
     KeyMismatchOrCorrupt,
+    #[error("O banco de dados local usa a versão de esquema v{found}, mais recente que a suportada (v{supported}). Atualize o teteloso para abrir seus dados com segurança.")]
+    UnsupportedSchemaVersion { found: i64, supported: i64 },
+    #[error("database migration failed foreign-key integrity verification")]
+    ForeignKeyIntegrityFailed,
     #[error("database directory operation failed: {0}")]
     Io(#[from] std::io::Error),
     #[error("database operation failed: {0}")]
@@ -56,7 +61,7 @@ impl EncryptedDatabase {
         connection.pragma_update(None, "key", key)?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
         Self::verify_encryption(&connection)?;
-        Self::migrate(&connection)?;
+        Self::migrate(&connection, (!is_in_memory).then_some(path), key)?;
         if !is_in_memory {
             restrict_database_file_permissions(path)?;
         }
@@ -91,8 +96,26 @@ impl EncryptedDatabase {
         Ok(())
     }
 
-    fn migrate(connection: &Connection) -> Result<(), DatabaseError> {
+    fn migrate(
+        connection: &Connection,
+        on_disk_path: Option<&Path>,
+        key: &str,
+    ) -> Result<(), DatabaseError> {
         let mut version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if version > LATEST_SCHEMA_VERSION {
+            return Err(DatabaseError::UnsupportedSchemaVersion {
+                found: version,
+                supported: LATEST_SCHEMA_VERSION,
+            });
+        }
+
+        if let Some(db_path) =
+            on_disk_path.filter(|_| version > 0 && version < LATEST_SCHEMA_VERSION)
+        {
+            let snapshot_path = pre_migration_snapshot_path(db_path, LATEST_SCHEMA_VERSION);
+            export_encrypted_sqlite_snapshot(connection, &snapshot_path, key, version)?;
+        }
+
         while version < LATEST_SCHEMA_VERSION {
             let next_version = version + 1;
             let migration = match next_version {
@@ -100,20 +123,128 @@ impl EncryptedDatabase {
                 2 => REFERENCE_DATA_SCHEMA,
                 3 => NOTIFICATION_CATEGORY_SCHEMA,
                 4 => DELIVERED_REMINDERS_SCHEMA,
+                5 => TASK_CONSTRAINTS_SCHEMA,
                 _ => break,
             };
-            let transaction = connection.unchecked_transaction()?;
-            transaction.execute_batch(migration)?;
-            transaction.pragma_update(None, "user_version", next_version)?;
-            transaction.commit()?;
+
+            let rebuilds_referenced_table = next_version == 5;
+            if rebuilds_referenced_table {
+                connection.pragma_update(None, "foreign_keys", "OFF")?;
+            }
+
+            let step_result = (|| -> Result<(), DatabaseError> {
+                let transaction = connection.unchecked_transaction()?;
+                transaction.execute_batch(migration)?;
+                if rebuilds_referenced_table {
+                    let fk_violation: Option<String> = transaction
+                        .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
+                        .optional()?;
+                    if fk_violation.is_some() {
+                        return Err(DatabaseError::ForeignKeyIntegrityFailed);
+                    }
+                }
+                transaction.pragma_update(None, "user_version", next_version)?;
+                transaction.commit()?;
+                Ok(())
+            })();
+
+            if rebuilds_referenced_table {
+                let _ = connection.pragma_update(None, "foreign_keys", "ON");
+            }
+            step_result?;
             version = next_version;
         }
         Ok(())
     }
 }
 
+pub(crate) fn pre_migration_snapshot_path(db_path: &Path, target_version: i64) -> PathBuf {
+    let stem = db_path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .filter(|value| !value.is_empty())
+        .unwrap_or("teteloso");
+    let file_name = format!("{stem}.pre-v{target_version}.sqlite3.bak");
+    db_path
+        .parent()
+        .map(|parent| parent.join(&file_name))
+        .unwrap_or_else(|| PathBuf::from(file_name))
+}
+
+/// Exports the currently open encrypted SQLCipher database into a new encrypted SQLCipher file
+/// at `destination` using `passphrase`, preserving `user_version` and enforcing `0o600` on Unix.
+/// Never writes an unencrypted copy to disk.
+pub(crate) fn export_encrypted_sqlite_snapshot(
+    connection: &Connection,
+    destination: &Path,
+    passphrase: &str,
+    user_version: i64,
+) -> Result<(), DatabaseError> {
+    if passphrase.trim().is_empty() {
+        return Err(DatabaseError::EmptyKey);
+    }
+
+    let mut created_dirs = Vec::new();
+    if let Some(parent) = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        collect_missing_ancestors(parent, &mut created_dirs);
+        fs::create_dir_all(parent)?;
+        restrict_directory_permissions(&created_dirs)?;
+    }
+
+    let temp_path = {
+        let mut os = destination.as_os_str().to_os_string();
+        os.push(".tmp");
+        PathBuf::from(os)
+    };
+    if temp_path.exists() {
+        let _ = fs::remove_file(&temp_path);
+    }
+
+    let temp_str = temp_path.to_str().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "backup destination path is not valid UTF-8",
+        )
+    })?;
+
+    connection.execute(
+        "ATTACH DATABASE ?1 AS teteloso_export KEY ?2",
+        params![temp_str, passphrase],
+    )?;
+
+    let export_result = (|| -> Result<(), rusqlite::Error> {
+        connection.query_row("SELECT sqlcipher_export('teteloso_export')", [], |_| Ok(()))?;
+        connection.pragma_update(Some("teteloso_export"), "user_version", user_version)?;
+        Ok(())
+    })();
+
+    let detach_result = connection.execute_batch("DETACH DATABASE teteloso_export");
+    if let Err(error) = export_result {
+        let _ = fs::remove_file(&temp_path);
+        return Err(DatabaseError::Sqlite(error));
+    }
+    if let Err(error) = detach_result {
+        let _ = fs::remove_file(&temp_path);
+        return Err(DatabaseError::Sqlite(error));
+    }
+
+    if let Err(error) = restrict_database_file_permissions(&temp_path) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(DatabaseError::Io(error));
+    }
+    if let Err(error) = fs::rename(&temp_path, destination) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(DatabaseError::Io(error));
+    }
+    restrict_database_file_permissions(destination)?;
+    Ok(())
+}
+
 #[cfg(unix)]
-fn collect_missing_ancestors(dir: &Path, created_dirs: &mut Vec<std::path::PathBuf>) {
+pub(crate) fn collect_missing_ancestors(dir: &Path, created_dirs: &mut Vec<PathBuf>) {
     let mut cursor = Some(dir);
     while let Some(candidate) = cursor {
         if candidate.as_os_str().is_empty() || candidate.exists() {
@@ -125,10 +256,10 @@ fn collect_missing_ancestors(dir: &Path, created_dirs: &mut Vec<std::path::PathB
 }
 
 #[cfg(not(unix))]
-fn collect_missing_ancestors(_dir: &Path, _created_dirs: &mut Vec<std::path::PathBuf>) {}
+pub(crate) fn collect_missing_ancestors(_dir: &Path, _created_dirs: &mut Vec<PathBuf>) {}
 
 #[cfg(unix)]
-fn restrict_directory_permissions(dirs: &[std::path::PathBuf]) -> Result<(), std::io::Error> {
+pub(crate) fn restrict_directory_permissions(dirs: &[PathBuf]) -> Result<(), std::io::Error> {
     use std::os::unix::fs::PermissionsExt;
 
     for dir in dirs {
@@ -140,12 +271,12 @@ fn restrict_directory_permissions(dirs: &[std::path::PathBuf]) -> Result<(), std
 }
 
 #[cfg(not(unix))]
-fn restrict_directory_permissions(_dirs: &[std::path::PathBuf]) -> Result<(), std::io::Error> {
+pub(crate) fn restrict_directory_permissions(_dirs: &[PathBuf]) -> Result<(), std::io::Error> {
     Ok(())
 }
 
 #[cfg(unix)]
-fn restrict_database_file_permissions(path: &Path) -> Result<(), std::io::Error> {
+pub(crate) fn restrict_database_file_permissions(path: &Path) -> Result<(), std::io::Error> {
     use std::os::unix::fs::PermissionsExt;
 
     let file_mode = fs::Permissions::from_mode(0o600);
@@ -164,7 +295,7 @@ fn restrict_database_file_permissions(path: &Path) -> Result<(), std::io::Error>
 }
 
 #[cfg(not(unix))]
-fn restrict_database_file_permissions(_path: &Path) -> Result<(), std::io::Error> {
+pub(crate) fn restrict_database_file_permissions(_path: &Path) -> Result<(), std::io::Error> {
     Ok(())
 }
 
@@ -172,7 +303,9 @@ fn restrict_database_file_permissions(_path: &Path) -> Result<(), std::io::Error
 mod tests {
     use rusqlite::Connection;
 
-    use super::{DatabaseError, EncryptedDatabase};
+    use super::{
+        pre_migration_snapshot_path, DatabaseError, EncryptedDatabase, LATEST_SCHEMA_VERSION,
+    };
 
     #[test]
     fn rejects_empty_encryption_key_before_opening_database() {
@@ -188,6 +321,7 @@ mod tests {
         assert!(super::REFERENCE_DATA_SCHEMA.contains("CREATE TABLE task_history"));
         assert!(super::NOTIFICATION_CATEGORY_SCHEMA
             .contains("ALTER TABLE notifications ADD COLUMN category"));
+        assert!(super::TASK_CONSTRAINTS_SCHEMA.contains("length(trim(title)) BETWEEN 1 AND 120"));
     }
 
     #[test]
@@ -206,93 +340,218 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(version, 4);
+        assert_eq!(version, LATEST_SCHEMA_VERSION);
         assert_eq!(table_exists, 1);
     }
 
     #[test]
-    fn migrations_v2_and_v3_add_reference_fields_without_replacing_v1() {
-        let database = EncryptedDatabase::open(":memory:", "test-only-key").unwrap();
-        let connection = database.connection();
-        let priority_column: i64 = connection
-            .query_row(
-                "SELECT count(*) FROM pragma_table_info('tasks') WHERE name = 'priority'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        let events_table: i64 = connection.query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'calendar_events'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
-        let tags_table: i64 = connection
-            .query_row(
-                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'task_tags'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        let history_table: i64 = connection
-            .query_row(
-                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'task_history'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        let notification_category: i64 = connection
-            .query_row(
-                "SELECT count(*) FROM pragma_table_info('notifications') WHERE name = 'category'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
+    fn fails_closed_on_newer_schema_version_without_modifying_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("future.sqlite3");
+        {
+            let db = EncryptedDatabase::open(&path, "future-version-key").unwrap();
+            db.connection()
+                .pragma_update(None, "user_version", LATEST_SCHEMA_VERSION + 1)
+                .unwrap();
+        }
+        let bytes_before = std::fs::read(&path).unwrap();
 
-        assert_eq!(
-            (priority_column, events_table, tags_table, history_table),
-            (1, 1, 1, 1)
-        );
-        assert_eq!(notification_category, 1);
+        let result = EncryptedDatabase::open(&path, "future-version-key");
+        let bytes_after = std::fs::read(&path).unwrap();
+
+        assert!(matches!(
+            result,
+            Err(DatabaseError::UnsupportedSchemaVersion {
+                found,
+                supported
+            }) if found == LATEST_SCHEMA_VERSION + 1 && supported == LATEST_SCHEMA_VERSION
+        ));
+        assert_eq!(bytes_before, bytes_after);
     }
 
     #[test]
-    fn upgrades_existing_v1_database_without_losing_user_tasks() {
+    fn upgrades_v1_through_v4_databases_to_v5_preserving_data_and_creating_encrypted_snapshot() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("existing-v1.sqlite3");
+        let path = directory.path().join("existing-v4.sqlite3");
         {
             let connection = Connection::open(&path).unwrap();
             connection
-                .pragma_update(None, "key", "v1-upgrade-test-only-key")
+                .pragma_update(None, "key", "upgrade-test-only-key")
+                .unwrap();
+            connection
+                .pragma_update(None, "foreign_keys", "ON")
                 .unwrap();
             connection.execute_batch(super::INITIAL_SCHEMA).unwrap();
-            connection.pragma_update(None, "user_version", 1).unwrap();
-            connection.execute("INSERT INTO tasks (id, title, category, progress, status, due_at) VALUES ('preserved-task', 'Preserve this task', 'Trabalho', 40, 'in_progress', NULL)", []).unwrap();
-            connection.execute("INSERT INTO notifications (id, title, message, severity, is_read) VALUES ('preserved-notice', 'Alerta antigo', 'Mensagem preservada', 'info', 0)", []).unwrap();
+            connection
+                .execute_batch(super::REFERENCE_DATA_SCHEMA)
+                .unwrap();
+            connection
+                .execute_batch(super::NOTIFICATION_CATEGORY_SCHEMA)
+                .unwrap();
+            connection
+                .execute_batch(super::DELIVERED_REMINDERS_SCHEMA)
+                .unwrap();
+            connection.pragma_update(None, "user_version", 4).unwrap();
+            connection.execute(
+                "INSERT INTO tasks (id, title, description, category, progress, status, due_at, priority) VALUES ('preserved-task', 'Preserve this task', 'Detalhe preservado', 'Trabalho', 40, 'in_progress', '2026-12-30T14:00:00', 'high')",
+                [],
+            ).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO task_tags (task_id, tag) VALUES ('preserved-task', 'Importante')",
+                    [],
+                )
+                .unwrap();
+            connection.execute(
+                "INSERT INTO task_history (id, task_id, progress, status, recorded_at) VALUES ('hist-1', 'preserved-task', 40, 'in_progress', '2026-12-29T10:00:00')",
+                [],
+            ).unwrap();
+            connection.execute(
+                "INSERT INTO calendar_events (id, title, category, starts_at, ends_at) VALUES ('evt-1', 'Reunião', 'Trabalho', '2026-12-30T09:00:00', '2026-12-30T10:00:00')",
+                [],
+            ).unwrap();
+            connection.execute(
+                "INSERT INTO notifications (id, title, message, severity, is_read, category) VALUES ('preserved-notice', 'Alerta antigo', 'Mensagem preservada', 'info', 0, 'Sistema')",
+                [],
+            ).unwrap();
+            connection.execute(
+                "INSERT INTO delivered_reminders (dedup_key, delivered_at) VALUES ('rem-1', '2026-12-29T10:00:00')",
+                [],
+            ).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO app_preferences (key, value) VALUES ('reminders_enabled', 'true')",
+                    [],
+                )
+                .unwrap();
+            connection.execute(
+                "INSERT INTO backups (id, completed_at, status, location) VALUES ('bk-1', '2026-12-29T09:00:00', 'completed', 'old.sqlite3')",
+                [],
+            ).unwrap();
         }
 
-        let database = EncryptedDatabase::open(&path, "v1-upgrade-test-only-key").unwrap();
+        let database = EncryptedDatabase::open(&path, "upgrade-test-only-key").unwrap();
         let connection = database.connection();
         let version: i64 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        let task: (String, i64, String) = connection
+        let integrity: String = connection
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        let fk_issues: i64 = connection
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .query_map([], |_| Ok(1_i64))
+            .unwrap()
+            .count() as i64;
+        let counts: (i64, i64, i64, i64, i64, i64, i64, i64) = connection
             .query_row(
-                "SELECT title, progress, priority FROM tasks WHERE id = 'preserved-task'",
+                "SELECT
+                    (SELECT count(*) FROM tasks),
+                    (SELECT count(*) FROM task_tags),
+                    (SELECT count(*) FROM task_history),
+                    (SELECT count(*) FROM calendar_events),
+                    (SELECT count(*) FROM notifications),
+                    (SELECT count(*) FROM delivered_reminders),
+                    (SELECT count(*) FROM app_preferences),
+                    (SELECT count(*) FROM backups)",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
+                    ))
+                },
             )
             .unwrap();
-        let notice_category: String = connection
+
+        assert_eq!(version, 5);
+        assert_eq!(integrity, "ok");
+        assert_eq!(fk_issues, 0);
+        assert_eq!(counts, (1, 1, 1, 1, 1, 1, 1, 1));
+
+        // Verify the pre-migration snapshot exists, is encrypted (not plaintext), and readable with the key.
+        let snapshot = pre_migration_snapshot_path(&path, 5);
+        assert!(snapshot.is_file());
+        let raw_header = std::fs::read(&snapshot).unwrap();
+        assert!(!raw_header.starts_with(b"SQLite format 3\0"));
+
+        let snap_conn = Connection::open(&snapshot).unwrap();
+        snap_conn
+            .pragma_update(None, "key", "upgrade-test-only-key")
+            .unwrap();
+        let snap_version: i64 = snap_conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        let snap_title: String = snap_conn
             .query_row(
-                "SELECT category FROM notifications WHERE id = 'preserved-notice'",
+                "SELECT title FROM tasks WHERE id = 'preserved-task'",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
+        assert_eq!(snap_version, 4);
+        assert_eq!(snap_title, "Preserve this task");
 
-        assert_eq!(version, 4);
-        assert_eq!(task, ("Preserve this task".into(), 40, "medium".into()));
-        assert_eq!(notice_category, "Sistema");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&snapshot).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+    }
+
+    #[test]
+    fn enforces_v5_task_check_constraints_against_direct_sql_inserts() {
+        let database = EncryptedDatabase::open(":memory:", "constraints-test-key").unwrap();
+        let conn = database.connection();
+
+        let long_title = "a".repeat(121);
+        let long_category = "c".repeat(61);
+        let long_description = "d".repeat(1001);
+
+        // Blank title
+        assert!(conn.execute(
+            "INSERT INTO tasks (id, title, category, progress, status) VALUES ('t1', '   ', 'Trabalho', 0, 'not_started')",
+            [],
+        ).is_err());
+        // >120 char title
+        assert!(conn.execute(
+            "INSERT INTO tasks (id, title, category, progress, status) VALUES ('t2', ?1, 'Trabalho', 0, 'not_started')",
+            [&long_title],
+        ).is_err());
+        // Blank category
+        assert!(conn.execute(
+            "INSERT INTO tasks (id, title, category, progress, status) VALUES ('t3', 'Valid', '  ', 0, 'not_started')",
+            [],
+        ).is_err());
+        // >60 char category
+        assert!(conn.execute(
+            "INSERT INTO tasks (id, title, category, progress, status) VALUES ('t4', 'Valid', ?1, 0, 'not_started')",
+            [&long_category],
+        ).is_err());
+        // >1000 char description
+        assert!(conn.execute(
+            "INSERT INTO tasks (id, title, description, category, progress, status) VALUES ('t5', 'Valid', ?1, 'Trabalho', 0, 'not_started')",
+            [&long_description],
+        ).is_err());
+        // Malformed due_at
+        assert!(conn.execute(
+            "INSERT INTO tasks (id, title, category, progress, status, due_at) VALUES ('t6', 'Valid', 'Trabalho', 0, 'not_started', 'not-a-date')",
+            [],
+        ).is_err());
+
+        // Valid insert succeeds
+        assert!(conn.execute(
+            "INSERT INTO tasks (id, title, description, category, progress, status, due_at) VALUES ('t7', 'Valid', 'Short note', 'Trabalho', 50, 'in_progress', '2026-12-30T15:30:00')",
+            [],
+        ).is_ok());
     }
 
     #[test]

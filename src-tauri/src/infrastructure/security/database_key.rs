@@ -295,7 +295,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(first_key.as_str(), persisted_key.as_str());
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
     }
 
     #[cfg(debug_assertions)]

@@ -34,6 +34,8 @@ pub enum DomainError {
     InvalidTaskTags,
     #[error("calendar event date range or reminder is invalid")]
     InvalidEventSchedule,
+    #[error("backup recovery passphrase must be at least 12 characters")]
+    InvalidBackupPassphrase,
 }
 
 #[cfg(test)]

@@ -90,8 +90,12 @@ pub fn run() {
                     provider.get_or_create_key()
                 }
             };
+            let backups_dir = database_path
+                .parent()
+                .map(|parent| parent.join("backups"))
+                .unwrap_or_else(|| app_data_dir.join("backups"));
             let key = key_result.map_err(std::io::Error::other)?;
-            let database = EncryptedDatabase::open(database_path, key.as_str())
+            let database = EncryptedDatabase::open(&database_path, key.as_str())
                 .map_err(std::io::Error::other)?;
             drop(key);
             let shared_connection = database.into_shared_connection();
@@ -113,9 +117,9 @@ pub fn run() {
             }
 
             let state = if let Some(now) = test_clock {
-                AppState::with_test_clock(shared_connection, now)
+                AppState::with_test_clock(shared_connection, backups_dir, now)
             } else {
-                AppState::new(shared_connection)
+                AppState::new(shared_connection, backups_dir)
             };
             let scheduler_state = state.clone();
             let scheduler_app = app.handle().clone();
@@ -188,7 +192,9 @@ pub fn run() {
             interfaces::commands::set_minimize_to_tray,
             interfaces::commands::send_test_notification,
             interfaces::commands::sync_due_notifications,
-            interfaces::commands::open_external_url
+            interfaces::commands::open_external_url,
+            interfaces::commands::create_encrypted_backup,
+            interfaces::commands::list_backups
         ])
         .build(tauri::generate_context!());
 
@@ -673,7 +679,7 @@ mod test_profile_tests {
             [],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         ).unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
         assert!(
             counts.0 >= 42 && counts.1 >= 16 && counts.2 >= 8 && counts.3 >= 42,
             "test profile is missing seeded records: {counts:?}"

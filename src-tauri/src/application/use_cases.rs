@@ -9,12 +9,54 @@ use crate::domain::{
 };
 
 use super::ports::{
-    ApplicationError, CalendarEventRepository, NotificationRepository, SystemHealth,
-    SystemHealthProvider, TaskCreationRepository, TaskRepository,
+    ApplicationError, BackupRecord, BackupRepository, CalendarEventRepository,
+    NotificationRepository, SystemHealth, SystemHealthProvider, TaskCreationRepository,
+    TaskRepository,
 };
 use crate::domain::{
-    calendar_event::CalendarEvent, notification::Severity, value_objects::ProgressPercentage,
+    calendar_event::CalendarEvent,
+    notification::Severity,
+    value_objects::{DomainError, ProgressPercentage},
 };
+
+pub struct CreateEncryptedBackup<B> {
+    backups: B,
+}
+
+impl<B: BackupRepository> CreateEncryptedBackup<B> {
+    pub fn new(backups: B) -> Self {
+        Self { backups }
+    }
+
+    pub fn execute_at(
+        &self,
+        passphrase: &str,
+        now: NaiveDateTime,
+    ) -> Result<BackupRecord, ApplicationError> {
+        if passphrase.trim().chars().count() < 12 {
+            return Err(ApplicationError::Validation(
+                DomainError::InvalidBackupPassphrase,
+            ));
+        }
+        let completed_at = now.format("%Y-%m-%d %H:%M:%S").to_string();
+        self.backups
+            .create_encrypted_backup(passphrase, &completed_at)
+    }
+}
+
+pub struct ListBackups<B> {
+    backups: B,
+}
+
+impl<B: BackupRepository> ListBackups<B> {
+    pub fn new(backups: B) -> Self {
+        Self { backups }
+    }
+
+    pub fn execute(&self) -> Result<Vec<BackupRecord>, ApplicationError> {
+        self.backups.list_backups()
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DashboardMetrics {

@@ -1,27 +1,29 @@
 use tauri::{AppHandle, Emitter, Runtime, State};
 use tauri_plugin_opener::OpenerExt;
+use zeroize::Zeroizing;
 
 use crate::{
     application::{
         ports::{NativeNotificationDispatcher, NotificationRepository, PreferenceRepository},
         use_cases::{
-            CreateCalendarEvent, CreateTask, DeleteCalendarEvent, DeleteNotification, DeleteTask,
-            EvaluateDueNotifications, GetDashboard, MarkAllNotificationsRead, MarkNotificationRead,
-            UpdateCalendarEvent, UpdateTask, UpdateTaskProgress,
+            CreateCalendarEvent, CreateEncryptedBackup, CreateTask, DeleteCalendarEvent,
+            DeleteNotification, DeleteTask, EvaluateDueNotifications, GetDashboard, ListBackups,
+            MarkAllNotificationsRead, MarkNotificationRead, UpdateCalendarEvent, UpdateTask,
+            UpdateTaskProgress,
         },
     },
     domain::notification::{Notification, Severity},
     infrastructure::{
         notifications::native_notifier::TauriNativeNotificationDispatcher,
         persistence::repositories::{
-            SqliteCalendarEventRepository, SqliteNotificationRepository,
+            SqliteBackupRepository, SqliteCalendarEventRepository, SqliteNotificationRepository,
             SqlitePreferenceRepository, SqliteSystemHealthProvider, SqliteTaskRepository,
         },
     },
     interfaces::{
         dto::{
-            task_to_dto, CalendarEventDto, CalendarEventRequestDto, CommandErrorDto,
-            CreateTaskRequestDto, DashboardDto, TaskDto,
+            task_to_dto, BackupRecordDto, CalendarEventDto, CalendarEventRequestDto,
+            CommandErrorDto, CreateTaskRequestDto, DashboardDto, TaskDto,
         },
         state::AppState,
     },
@@ -48,6 +50,35 @@ pub fn open_external_url<R: Runtime>(
         eprintln!("failed to open external URL: {error}");
         CommandErrorDto::external_open_failed()
     })
+}
+
+#[tauri::command]
+pub fn create_encrypted_backup(
+    state: State<'_, AppState>,
+    passphrase: String,
+) -> Result<BackupRecordDto, CommandErrorDto> {
+    let secret = Zeroizing::new(passphrase);
+    let now = state.now();
+    let repo = SqliteBackupRepository::new(state.connection.clone(), state.backups_dir().clone());
+    CreateEncryptedBackup::new(repo)
+        .execute_at(secret.as_str(), now)
+        .map(|record| BackupRecordDto::from_record_at(record, now))
+        .map_err(CommandErrorDto::from_application_error)
+}
+
+#[tauri::command]
+pub fn list_backups(state: State<'_, AppState>) -> Result<Vec<BackupRecordDto>, CommandErrorDto> {
+    let now = state.now();
+    let repo = SqliteBackupRepository::new(state.connection.clone(), state.backups_dir().clone());
+    ListBackups::new(repo)
+        .execute()
+        .map(|records| {
+            records
+                .into_iter()
+                .map(|record| BackupRecordDto::from_record_at(record, now))
+                .collect()
+        })
+        .map_err(CommandErrorDto::from_application_error)
 }
 
 #[tauri::command]

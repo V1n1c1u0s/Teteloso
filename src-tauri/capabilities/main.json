@@ -23,6 +23,8 @@
     "allow-set-minimize-to-tray",
     "allow-send-test-notification",
     "allow-sync-due-notifications",
-    "allow-open-external-url"
+    "allow-open-external-url",
+    "allow-create-encrypted-backup",
+    "allow-list-backups"
   ]
 }

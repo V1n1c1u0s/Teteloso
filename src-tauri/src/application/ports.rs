@@ -72,6 +72,23 @@ pub trait SystemHealthProvider {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupRecord {
+    pub id: String,
+    pub completed_at: String,
+    pub status: String,
+    pub file_name: String,
+}
+
+pub trait BackupRepository {
+    fn create_encrypted_backup(
+        &self,
+        passphrase: &str,
+        completed_at: &str,
+    ) -> Result<BackupRecord, ApplicationError>;
+    fn list_backups(&self) -> Result<Vec<BackupRecord>, ApplicationError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemHealth {
     pub database_status: String,
     pub last_backup: Option<String>,
