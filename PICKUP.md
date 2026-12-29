@@ -1,19 +1,20 @@
 # Session Pickup — teteloso
 
 ## Current Status
-- **Active Branch:** `feat/data-safety-migrations-backups-and-lint` (branched off `main` at `072b11e` after PR #27 turned all 4 GitHub Actions CI jobs green).
-- **Phase:** Completed Wave 2 (`Task 07`: schema downgrade protection, encrypted pre-migration snapshots, `v5` `CHECK` constraints, real encrypted backup/recovery flow, `ADR 0009` threat model, and Biome frontend linting in CI). Ready for PR review; next engineering focus is `Task 08`.
+- **Active Branch:** `refactor/architecture-concurrency-utc-and-assets` (branched off `main` at `41a5198` after PR #29 merged `Task 07`).
+- **Phase:** Completed Wave 3 (`Task 08`: async DB concurrency, cached `PRAGMA quick_check`, pure `domain/`/`application/` boundaries, split screen endpoints, browser demo banner, UTC RFC 3339 migration `v6` + `chrono` → `jiff`, event-specific domain errors, single-source brand SVGs, and `ADR 0010`). Ready for PR merge; next milestone is pre-`v0.1.0` platform checks and release packaging.
 
 ## Recently Completed
-- **Task 07 (`feat/data-safety-migrations-backups-and-lint`):** Added fail-closed `UnsupportedSchemaVersion` downgrade guard and encrypted `0600` pre-migration snapshots (`sqlcipher_export`), added migration `v5_task_constraints.sql` with `PRAGMA foreign_key_check`, implemented passphrase-protected encrypted backups (`CreateEncryptedBackup`, `ListBackups`, `SqliteBackupRepository`, `create_encrypted_backup`/`list_backups` IPC + capabilities, and Settings → Backup UI), authored `PLANNING/adr/0009-security-threat-model-and-key-recovery.md`, added `@biomejs/biome` frontend linting (`npm --prefix src run lint`) to `.github/workflows/ci.yml`, and recorded `evals/scorecards/2026-12-29-task-7-data-safety-backups-and-lint.md`.
-- **PR #27 (`fix/ci-actions-v7-and-dependabot-groups`):** Upgraded GitHub Actions to `v7`, grouped Dependabot updates, patched `RUSTSEC-2026-0724` (`zbus`), `RUSTSEC-2026-0459` (`rusqlite 0.44`), and `RUSTSEC-2026-0659` (`serde_json 1.0.157`), and tracked `RUSTSEC-2026-0543` (`chrono`) for Task 08.
-- *(For earlier milestone history through PR #26, see `PLANNING/CHANGELOG.md`.)*
+- **Task 08 (`refactor/architecture-concurrency-utc-and-assets`):** Converted all 24 Tauri commands to async (`spawn_blocking` + `parking_lot::Mutex`), cached `PRAGMA quick_check` (5-min TTL), encapsulated `AppState` and removed all `serde` from `domain/` and `application/`, added `list_tasks`/`list_calendar_events`/`list_notifications`/`get_reports_summary`, added `Modo demonstração` banner in `AppShell`, migrated to UTC RFC 3339 (`v6`) with dynamic `overdue` derivation and `jiff` (clearing `src-tauri/deny.toml` to `ignore = []`), added event-specific `DomainError` variants, consolidated brand SVGs to single-source `public/assets/brand/` with `predev`/`prebuild` sync, authored `PLANNING/adr/0010-async-db-utc-jiff-and-single-source-assets.md`, and recorded `evals/scorecards/2026-12-29-task-8-architecture-refactor.md`.
+- **PR #29 (`feat/data-safety-migrations-backups-and-lint` — Task 07):** Shipped schema downgrade protection, encrypted pre-migration snapshots, `v5` `CHECK` constraints, real encrypted backups + Settings UI, `ADR 0009`, and Biome frontend linting in CI.
+- *(For earlier milestone history through PR #27, see `PLANNING/CHANGELOG.md`.)*
 
 ## Open Risks & Active Debt
-- **Task 08 (Medium):** 18 of 20 Tauri commands remain synchronous; `PRAGMA quick_check` runs on every `get_dashboard`; `src-tauri/src/domain/` still derives `serde`; `AppState.connection` is `pub`; `chrono` (`RUSTSEC-2026-0543`) awaits migration to `jiff` alongside UTC timestamps (`v6`); brand SVGs are committed in 3 directories; ~14 MB of raw trace PNGs live in Git.
-- **Release readiness (Pre-`v0.1.0`):** In-app restore wizard remains future UX (CLI SQLCipher recovery is documented in `ADR 0009`); Linux/Windows OS keyring smoke tests and macOS Developer ID signing/notarization remain pending before tagging `v0.1.0`.
+- **Release readiness (Pre-`v0.1.0`):** Linux and Windows OS keyring smoke tests, macOS Developer ID signing + Hardened Runtime + Apple Notarization, and an interactive in-app backup restore wizard remain pending before tagging `v0.1.0`.
+- **Future product features:** Focus-session tracking (`Relatórios → Tempo`) and OS launch-at-login (`Iniciar com o sistema`) remain intentionally disabled until implemented.
+- **Repository media footprint:** Historical Playwright visual-audit PNG traces (`evals/traces/task-5/`, `task-9/`, ~14 MB) remain committed for reference comparison; consider moving future visual captures to CI artifacts or Git LFS.
 
 ## Immediate Next Steps
-1. Review, commit/push, and merge `feat/data-safety-migrations-backups-and-lint` into `main` via PR.
-2. Execute `Task 08` (`prompts/tasks/08-architecture-concurrency-contracts-and-cleanup.md`: async DB execution, cached `quick_check`, Clean Architecture boundaries, split endpoints, UTC timestamps `v6` + `chrono` → `jiff`, single-source SVG assets).
+1. Review, commit/push, and merge `refactor/architecture-concurrency-utc-and-assets` into `main` via PR (verifying `cargo-deny` passes with `ignore = []`).
+2. Smoke-test `cargo tauri dev` and `cargo tauri build` against an existing encrypted database to verify seamless `v5` → `v6` upgrade + encrypted pre-migration snapshot creation.
 3. Run Linux/Windows OS keyring smoke tests, configure Developer ID macOS signing/notarization, and tag `v0.1.0`.
