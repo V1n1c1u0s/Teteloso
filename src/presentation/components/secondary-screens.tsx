@@ -561,7 +561,7 @@ function TaskReportPanel({ data }: { data: DashboardDto }) {
 
 function EventReportPanel({ events }: { events: CalendarEventDto[] }) {
   const sorted = [...events].sort((left, right) => left.startsAt.localeCompare(right.startsAt));
-  return <section className="panel report-status-panel"><div className="panel-heading"><h2>EVENTOS NA AGENDA</h2><span>{events.length} eventos</span></div>{sorted.slice(0, 8).map((event) => <div className="report-event-row" key={event.id}><CalendarDays size={16} /><span><strong>{event.title}</strong><small>{event.category}</small></span><time>{formatFullDateTimePtBr(event.startsAt)}</time></div>)}{!events.length && <div className="screen-empty compact"><strong>Nenhum evento registrado</strong><span>Crie eventos pela Agenda para gerar este relatório.</span></div>}<Link className="panel-footer-link" href="/agenda">Abrir Agenda <ArrowRight size={13} /></Link></section>;
+  return <section className="panel report-status-panel"><div className="panel-heading"><h2>EVENTOS NA AGENDA</h2><span>{events.length} eventos</span></div>{events.length > 0 ? <div className="report-event-list">{sorted.slice(0, 8).map((event) => <div className="report-event-row" key={event.id}><CalendarDays size={16} /><span><strong>{event.title}</strong><small>{event.category}</small></span><time>{formatFullDateTimePtBr(event.startsAt)}</time></div>)}</div> : <div className="screen-empty compact"><strong>Nenhum evento registrado</strong><span>Crie eventos pela Agenda para gerar este relatório.</span></div>}<Link className="panel-footer-link" href="/agenda">Abrir Agenda <ArrowRight size={13} /></Link></section>;
 }
 
 function HistoryTrendChart({ points }: { points: DashboardDto["history"] }) {
