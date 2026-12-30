@@ -228,40 +228,62 @@ export function TasksPage() {
         <div className="task-reference-layout">
           <div className="task-reference-main">
             <section className="task-reference-table panel" aria-label="Lista de tarefas">
-              <div className="task-table-header">
-                <span className="task-table-header-box" aria-hidden="true" />
-                <span>Tarefa</span>
-                <span>Prioridade</span>
-                <span>Prazo</span>
-                <span>Status</span>
-                <span>Ações</span>
-              </div>
               {tasks.length === 0 ? (
-                <div className="tasks-empty-state">
-                  <span className="empty-task-icon"><Plus size={22} /></span>
-                  <h3>Você ainda não tem tarefas</h3>
-                  <p>Crie sua primeira tarefa para começar a organizar seu trabalho.</p>
-                  <button className="primary-action" onClick={() => document.getElementById("task-create-title")?.focus()} type="button">
-                    <Plus size={16} /> Criar Primeira Tarefa
-                  </button>
-                </div>
+                <>
+                  <div className="task-table-header">
+                    <span className="task-table-header-box" aria-hidden="true" />
+                    <span>Tarefa</span>
+                    <span>Prioridade</span>
+                    <span>Prazo</span>
+                    <span>Status</span>
+                    <span>Ações</span>
+                  </div>
+                  <div className="tasks-empty-state">
+                    <span className="empty-task-icon"><Plus size={22} /></span>
+                    <h3>Você ainda não tem tarefas</h3>
+                    <p>Crie sua primeira tarefa para começar a organizar seu trabalho.</p>
+                    <button className="primary-action" onClick={() => document.getElementById("task-create-title")?.focus()} type="button">
+                      <Plus size={16} /> Criar Primeira Tarefa
+                    </button>
+                  </div>
+                </>
               ) : sortedVisibleTasks.length === 0 ? (
-                <div className="tasks-empty-state compact">
-                  <h3>Nenhuma tarefa encontrada</h3>
-                  <p>Altere os filtros ou limpe a seleção de tag para ver todas as tarefas.</p>
-                </div>
+                <>
+                  <div className="task-table-header">
+                    <span className="task-table-header-box" aria-hidden="true" />
+                    <span>Tarefa</span>
+                    <span>Prioridade</span>
+                    <span>Prazo</span>
+                    <span>Status</span>
+                    <span>Ações</span>
+                  </div>
+                  <div className="tasks-empty-state compact">
+                    <h3>Nenhuma tarefa encontrada</h3>
+                    <p>Altere os filtros ou limpe a seleção de tag para ver todas as tarefas.</p>
+                  </div>
+                </>
               ) : (
-                <div className="task-table-body">
-                  {sortedVisibleTasks.map((task) => (
-                    <TaskReferenceRow
-                      key={task.id}
-                      task={task}
-                      saving={savingProgressId === task.id}
-                      onProgressChange={(progress) => void handleProgressChange(task, progress)}
-                      onEdit={() => { setDialogTask(task); setDialogOpen(true); }}
-                      onDelete={() => setDeleteTarget(task)}
-                    />
-                  ))}
+                <div className="task-table-scroll">
+                  <div className="task-table-header">
+                    <span className="task-table-header-box" aria-hidden="true" />
+                    <span>Tarefa</span>
+                    <span>Prioridade</span>
+                    <span>Prazo</span>
+                    <span>Status</span>
+                    <span>Ações</span>
+                  </div>
+                  <div className="task-table-body">
+                    {sortedVisibleTasks.map((task) => (
+                      <TaskReferenceRow
+                        key={task.id}
+                        task={task}
+                        saving={savingProgressId === task.id}
+                        onProgressChange={(progress) => void handleProgressChange(task, progress)}
+                        onEdit={() => { setDialogTask(task); setDialogOpen(true); }}
+                        onDelete={() => setDeleteTarget(task)}
+                      />
+                    ))}
+                  </div>
                 </div>
               )}
             </section>

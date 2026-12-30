@@ -240,3 +240,51 @@ test("agenda expands hour axis for late-night events and preserves task due time
   await page.getByRole("button", { name: /criar tarefa/i }).last().click();
   await expect(page.locator(".task-table-row").filter({ hasText: "Enviar relatório final" }).getByText("Hoje 19:45")).toBeVisible();
 });
+
+test("long task and notification lists stay bounded with internal scrollbars", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.clock.install({ time: new Date("2025-05-24T14:32:08") });
+  await page.goto("/tarefas");
+
+  for (let index = 1; index <= 6; index += 1) {
+    await page.getByRole("textbox", { name: "Título" }).fill(`Tarefa extra de rolagem ${index}`);
+    await page.getByPlaceholder("Categoria").fill(index % 2 === 0 ? "Trabalho" : "Estudo");
+    await page.getByRole("button", { name: /criar tarefa/i }).last().click();
+    await expect(page.getByText(`Tarefa extra de rolagem ${index}`).first()).toBeVisible();
+  }
+
+  const taskScrollMetrics = await page.locator(".task-table-scroll").evaluate((element) => {
+    element.scrollTop = 180;
+    return {
+      scrollHeight: element.scrollHeight,
+      clientHeight: element.clientHeight,
+      scrollTop: element.scrollTop,
+    };
+  });
+  expect(taskScrollMetrics.scrollHeight).toBeGreaterThan(taskScrollMetrics.clientHeight);
+  expect(taskScrollMetrics.scrollTop).toBeGreaterThan(0);
+
+  const taskTableBox = await page.locator(".task-reference-table").boundingBox();
+  expect(taskTableBox?.height).toBeLessThanOrEqual(520);
+  await expect(page.locator(".task-table-header")).toBeInViewport();
+  await expect(page.locator(".task-reference-bottom")).toBeInViewport();
+
+  await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Notificações", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "NOTIFICAÇÕES" })).toBeVisible();
+
+  const notificationScrollMetrics = await page.locator(".full-notification-list").evaluate((element) => {
+    element.scrollTop = 180;
+    return {
+      scrollHeight: element.scrollHeight,
+      clientHeight: element.clientHeight,
+      scrollTop: element.scrollTop,
+    };
+  });
+  expect(notificationScrollMetrics.scrollHeight).toBeGreaterThan(notificationScrollMetrics.clientHeight);
+  expect(notificationScrollMetrics.scrollTop).toBeGreaterThan(0);
+
+  const notificationPanelBox = await page.locator(".notification-screen-panel").boundingBox();
+  expect((notificationPanelBox?.y ?? 0) + (notificationPanelBox?.height ?? 0)).toBeLessThanOrEqual(960);
+  const pageScrollHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+  expect(pageScrollHeight).toBeLessThanOrEqual(960);
+});
