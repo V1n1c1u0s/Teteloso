@@ -29,6 +29,7 @@ data/processed/brand/*.svg
 node_modules/
 src/.next/
 src/out/
+src/AGENTS.md
 src/coverage/
 src/test-results/
 src/playwright-report/
