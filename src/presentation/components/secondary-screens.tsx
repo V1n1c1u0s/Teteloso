@@ -755,7 +755,7 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
         <section className="panel settings-panel about-panel">
           <div className="panel-heading"><h2>Sobre o Teteloso</h2></div>
           <div className="about-content">
-            <img className="about-mascot" src="/assets/brand/brand-mascot-genie.svg" alt="Mascote teteloso" />
+            <img className="about-mascot" src="/assets/brand/brand-mascot-genie.webp" alt="Mascote teteloso" width={78} height={78} decoding="sync" />
             <div><strong>Teteloso v{health.appVersion}</strong><small>Organize sua vida, seja mais produtivo!</small></div>
           </div>
           <div className="about-links">

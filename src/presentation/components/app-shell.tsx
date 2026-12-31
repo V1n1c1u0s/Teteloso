@@ -100,7 +100,7 @@ export function AppShell({ activeView, systemHealth, notifications, searchableTa
     <main className={`app-shell view-${slug}`}>
       <aside className="sidebar">
         <Link className="brand-lockup" href="/" aria-label="teteloso — início">
-          <img src="/assets/brand/brand-lockup-teteloso.svg" alt="teteloso" />
+          <img src="/assets/brand/brand-lockup-teteloso.webp" alt="teteloso" width={204} height={64} decoding="sync" fetchPriority="high" />
         </Link>
 
         <nav className="primary-nav" aria-label="Navegação principal">
@@ -125,7 +125,7 @@ export function AppShell({ activeView, systemHealth, notifications, searchableTa
         <SystemStatus health={systemHealth} />
 
         <button className="profile-card" type="button">
-          <span className="profile-avatar"><img src="/assets/brand/brand-mascot-genie.svg" alt="" /></span>
+          <span className="profile-avatar"><img src="/assets/brand/brand-mascot-genie.webp" alt="" width={44} height={44} decoding="sync" /></span>
           <span className="profile-copy"><strong>admin.sys</strong><small>ADMINISTRADOR</small></span>
           <span className="online-dot" />
           <MoreVertical className="profile-menu" size={16} />

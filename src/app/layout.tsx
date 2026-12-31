@@ -20,6 +20,10 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="pt-BR" data-scroll-behavior="smooth">
+      <head>
+        <link rel="preload" as="image" href="/assets/brand/brand-lockup-teteloso.webp" type="image/webp" />
+        <link rel="preload" as="image" href="/assets/brand/brand-mascot-genie.webp" type="image/webp" />
+      </head>
       <body>{children}</body>
     </html>
   );

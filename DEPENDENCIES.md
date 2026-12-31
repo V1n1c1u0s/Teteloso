@@ -16,7 +16,7 @@
 - **UI Iconography** — `lucide-react` for consistent vector UI icons.
 - **Playwright (`@playwright/test`)** — Development-only browser screenshots and E2E flows (`npm --prefix src run test:e2e`); install Chromium with `cd src && npx playwright install chromium`.
 - **Biome (`@biomejs/biome`)** — Fast frontend linter configured in `src/biome.json` (`npm --prefix src run lint`) and enforced in CI.
-- **sharp** — Development-only reference screenshot comparison (`npm --prefix src run compare:references`) and desktop/tray icon generation (`node infra/brand/build-app-icons.mjs`).
+- **sharp** — Build/dev brand asset optimization (`infra/brand/sync-public-assets.mjs` generating 2× Retina `.webp` runtime derivatives on `predev`/`prebuild`, `node infra/brand/build-clean-lockup.mjs` for transparent lockup composition, `node infra/brand/build-app-icons.mjs` for desktop/tray icons) and reference screenshot comparison (`npm --prefix src run compare:references`).
 - **Encrypted SQLite (`rusqlite` `0.44` with `bundled-sqlcipher-vendored-openssl`)** — Local-first persistence with versioned migrations (`v1`–`v6`), UTC RFC 3339 timestamps, fail-closed downgrade guard, encrypted pre-migration snapshots, `CHECK` constraints, cached `PRAGMA quick_check`, and passphrase-protected `sqlcipher_export` backups.
 - **OS Credential Store (`keyring` `4.x`)** — Database encryption keys stored via native persistent backends enabled by the default `v1` feature (`apple-native-keyring-store/keychain` on macOS, `windows-native-keyring-store` on Windows, `zbus-secret-service-keyring-store` with `crypto-rust` on Linux). No plaintext key fallback is supported.
 - **Native Desktop Integrations (Rust crates):**

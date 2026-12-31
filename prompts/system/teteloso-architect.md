@@ -15,7 +15,7 @@ Respect and maintain the repository's progressive-disclosure layout:
 - `prompts/tasks/` — Scoped, repeatable task briefs and `task-brief-template.md`.
 - `data/raw/` — Unprocessed source assets (e.g., `data/raw/ui/teteloso_interface.png`, `data/raw/brand/brand-mascot-genie-no-flames.jpeg`).
 - `data/processed/` — Processed/derived assets (e.g., `data/processed/brand/brand-mascot-genie.svg`).
-- `public/assets/` — Single committed source of truth for runtime brand SVGs, auto-synced to gitignored `src/public/assets/brand/` via `infra/brand/sync-public-assets.mjs` (`predev`/`prebuild`).
+- `public/assets/` — Single committed source of truth for canonical brand SVGs, auto-synced (alongside generated 2× Retina `.webp` runtime derivatives) to gitignored `src/public/assets/brand/` via `infra/brand/sync-public-assets.mjs` (`predev`/`prebuild`).
 - `infra/` — Automation scripts, build helpers, and simulation runbooks (`infra/brand/`, `infra/simulation/`).
 - `evals/tests/`, `evals/traces/`, `evals/scorecards/` — Automated verification checks, trace data, and scorecards (`scorecard-template.md`).
 - `DEPENDENCIES.md`, `PICKUP.md`, `PLANNING/PLAN.md`, `PLANNING/BACKLOG.md`, `PLANNING/CHANGELOG.md`, `PLANNING/adr/` — Dependencies, concise session handoff, roadmap, backlog, milestone history, and ADRs.
@@ -30,8 +30,8 @@ Respect and maintain the repository's progressive-disclosure layout:
   - Blue: `Em Andamento` (In Progress)
   - Red: `Atrasadas` (Overdue)
 - **Brand Assets:**
-  - `BrandMascot` (`/assets/brand/brand-mascot-genie.svg`): Isolated cyclops genie mascot (no flames, transparent background).
-  - `BrandLockup` (`/assets/brand/brand-lockup-teteloso.svg`): Combines the mascot with the lowercase **`teteloso`** wordmark.
+  - `BrandMascot` (`/assets/brand/brand-mascot-genie.webp`, derived from canonical `brand-mascot-genie.svg`): Isolated cyclops genie mascot (no flames, transparent background).
+  - `BrandLockup` (`/assets/brand/brand-lockup-teteloso.webp`, derived from canonical `brand-lockup-teteloso.svg`): Combines the mascot with the lowercase **`teteloso`** wordmark.
 
 ## Clean Architecture Guidelines (Dependency Rule)
 1. **Isolated Business Core (Rust Backend — `src-tauri/src/`):**

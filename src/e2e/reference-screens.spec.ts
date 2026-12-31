@@ -50,7 +50,7 @@ for (const [name, route, title] of referenceRoutes) {
       await expect(page.locator(".settings-tabs")).toBeVisible();
       await expect(page.locator(".appearance-panel")).toBeVisible();
       await expect(page.locator(".about-mascot")).toBeVisible();
-      await expect(page.locator(".about-mascot")).toHaveAttribute("src", "/assets/brand/brand-mascot-genie.svg");
+      await expect(page.locator(".about-mascot")).toHaveAttribute("src", "/assets/brand/brand-mascot-genie.webp");
     }
     await page.waitForFunction(() => Array.from(document.images).every((image) => image.complete));
     const brokenImages = await page.locator("img").evaluateAll((images) => images
