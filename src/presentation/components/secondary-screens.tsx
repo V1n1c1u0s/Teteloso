@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   ArrowRight, Bell, BookOpen, CalendarDays, Check, CheckCheck, ChevronLeft, ChevronRight,
@@ -8,6 +8,7 @@ import {
   Info, LayoutGrid, ListTodo, Moon, Palette, Pencil, Plus, Settings, Shield, Star, Sun,
   Tag, Trash2, TrendingUp, Video, X,
 } from "lucide-react";
+import type { DashboardGateway } from "@/application/ports/dashboard-gateway";
 import type { BackupRecordDto, CalendarEventDto, CalendarEventInput, DashboardDto, NotificationDto } from "@/domain/dashboard-dto";
 import {
   addHoursToLocalInput, computeAgendaHourBounds, defaultEventSlot,
@@ -15,12 +16,10 @@ import {
   formatNotificationDateTime, formatTimeHm, parseAppDateTime,
   sameCalendarDay, toDateTimeLocalValue,
 } from "@/domain/date-time";
-import { GetDashboard } from "@/application/use-cases/get-dashboard";
 import { accentColors, defaultPreferences, parseLocalPreferences } from "@/domain/local-preferences";
-import { createDashboardGateway } from "@/infrastructure/dashboard-gateway-factory";
-import { subscribeNotificationUpdates } from "@/infrastructure/notifications-events";
 import { extractTauriErrorMessage, openExternalUrl } from "@/infrastructure/tauri-dashboard-gateway";
-import { AppShell, type ScreenName } from "@/presentation/components/app-shell";
+import { useAppData } from "@/presentation/components/app-data-provider";
+import type { ScreenName } from "@/presentation/components/app-shell";
 import { ConfirmDialog } from "@/presentation/components/confirm-dialog";
 import { DateTimeFields } from "@/presentation/components/date-time-fields";
 
@@ -70,61 +69,41 @@ function notificationVisual(item: NotificationDto): { label: string; tone: "erro
 type SecondaryScreen = Exclude<ScreenName, "Dashboard" | "Tarefas">;
 
 export function SecondaryScreenPage({ screen }: { screen: SecondaryScreen }) {
-  const gateway = useMemo(() => createDashboardGateway(), []);
-  const [data, setData] = useState<DashboardDto | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { gateway, dashboard: data, loading, loadError: error, setLoadError: setError, refreshDashboard, reloadDashboard } = useAppData();
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setData(await new GetDashboard(gateway).execute());
-      setError(null);
-    } catch {
-      setError("Não foi possível carregar os dados desta tela.");
-    } finally {
-      setLoading(false);
-    }
-  }, [gateway]);
-
-  useEffect(() => {
-    void load();
-    return subscribeNotificationUpdates(() => { void load(); });
-  }, [load]);
-
-  if (loading && !data) return <main className="loading-state">Carregando…</main>;
-  if (!data) return <main className="loading-state error-state"><p role="alert">{error}</p><button onClick={() => void load()} type="button">Tentar novamente</button></main>;
+  if (loading && !data) return <div className="workspace-loading-state">Carregando…</div>;
+  if (!data) return <div className="workspace-loading-state error-state"><p role="alert">{error}</p><button onClick={() => void reloadDashboard("Não foi possível carregar os dados desta tela.")} type="button">Tentar novamente</button></div>;
 
   return (
-    <AppShell activeView={screen} systemHealth={data.systemHealth} notifications={data.notifications} searchableTasks={data.tasks} searchableEvents={data.events}>
-      {error && <div className="load-error" role="alert">{error} <button onClick={() => void load()} type="button">Tentar novamente</button></div>}
+    <>
+      {error && <div className="load-error" role="alert">{error} <button onClick={() => void reloadDashboard("Não foi possível carregar os dados desta tela.")} type="button">Tentar novamente</button></div>}
       {screen === "Agenda" && <AgendaScreen
         events={data.events}
-        onCreate={async (input) => { const event = await gateway.createCalendarEvent(input); await load(); return event; }}
-        onUpdate={async (eventId, input) => { const event = await gateway.updateCalendarEvent(eventId, input); await load(); return event; }}
-        onDelete={async (eventId) => { await gateway.deleteCalendarEvent(eventId); await load(); }}
+        onCreate={async (input) => { const event = await gateway.createCalendarEvent(input); await refreshDashboard(); return event; }}
+        onUpdate={async (eventId, input) => { const event = await gateway.updateCalendarEvent(eventId, input); await refreshDashboard(); return event; }}
+        onDelete={async (eventId) => { await gateway.deleteCalendarEvent(eventId); await refreshDashboard(); }}
       />}
       {screen === "Notificações" && <NotificationsScreen notifications={data.notifications} onDelete={async (id) => {
         await gateway.deleteNotification(id);
-        await load();
+        await refreshDashboard();
       }} onMarkOne={async (id) => {
         try {
           await gateway.markNotificationRead(id);
-          await load();
+          await refreshDashboard();
         } catch {
           setError("Não foi possível atualizar a notificação. Tente novamente.");
         }
       }} onMarkAll={async () => {
         try {
           await gateway.markAllNotificationsRead();
-          await load();
+          await refreshDashboard();
         } catch {
           setError("Não foi possível atualizar as notificações. Tente novamente.");
         }
       }} />}
       {screen === "Relatórios" && <ReportsScreen data={data} />}
-      {screen === "Configurações" && <SettingsScreen health={data.systemHealth} gateway={gateway} onNotificationsChanged={load} />}
-    </AppShell>
+      {screen === "Configurações" && <SettingsScreen health={data.systemHealth} gateway={gateway} onNotificationsChanged={async () => { await refreshDashboard(); }} />}
+    </>
   );
 }
 
@@ -609,7 +588,7 @@ function HistoryTrendChart({ points }: { points: DashboardDto["history"] }) {
 
 type SettingsTab = "Geral" | "Notificações" | "Aparência" | "Privacidade" | "Backup";
 
-function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: DashboardDto["systemHealth"]; gateway: ReturnType<typeof createDashboardGateway>; onNotificationsChanged: () => Promise<void> }) {
+function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: DashboardDto["systemHealth"]; gateway: DashboardGateway; onNotificationsChanged: () => Promise<void> }) {
   const [preferences, setPreferences] = useState(defaultPreferences);
   const [tab, setTab] = useState<SettingsTab>("Geral");
   const [loaded, setLoaded] = useState(false);

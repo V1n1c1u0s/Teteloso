@@ -754,6 +754,7 @@ kbd {
 
 /* States & Dialogs */
 .loading-state { min-height: 100vh; display: grid; place-items: center; color: #8dc8e8; font-size: 15px; }
+.workspace-loading-state { flex: 1; min-height: 320px; display: grid; place-items: center; color: #8dc8e8; font-size: 15px; }
 .error-state { align-content: center; gap: 12px; }
 .error-state button, .load-error button { padding: 6px 12px; color: #d7e8f7; border: 1px solid var(--border); border-radius: 7px; background: #07192b; }
 .load-error { margin: 0 0 10px; padding: 10px 14px; color: #ff9aa5; border: 1px solid rgba(255, 66, 83, 0.45); border-radius: 9px; background: rgba(74, 14, 30, 0.28); font-size: 12.5px; }

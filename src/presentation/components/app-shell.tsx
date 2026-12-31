@@ -2,14 +2,15 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Activity, Bell, CalendarDays, ChartColumn, ChevronRight, Clock3, Command,
   Home, ListTodo, MoreVertical, Search, Settings, X,
 } from "lucide-react";
-import type { CalendarEventDto, NotificationDto, SystemHealthDto, TaskDto } from "@/domain/dashboard-dto";
+import type { SystemHealthDto } from "@/domain/dashboard-dto";
 import { isBrowserDemoMode } from "@/infrastructure/dashboard-gateway-factory";
 import { subscribeRouteNavigation } from "@/infrastructure/notifications-events";
+import { useAppData } from "@/presentation/components/app-data-provider";
 
 const navigation = [
   { label: "Dashboard", icon: Home, href: "/" },
@@ -18,9 +19,18 @@ const navigation = [
   { label: "Notificações", icon: Bell, href: "/notificacoes" },
   { label: "Relatórios", icon: ChartColumn, href: "/relatorios" },
   { label: "Configurações", icon: Settings, href: "/configuracoes" },
-];
+] as const;
 
 export type ScreenName = "Dashboard" | "Tarefas" | "Agenda" | "Notificações" | "Relatórios" | "Configurações";
+
+const routeToScreen: Record<string, ScreenName> = {
+  "/": "Dashboard",
+  "/tarefas": "Tarefas",
+  "/agenda": "Agenda",
+  "/notificacoes": "Notificações",
+  "/relatorios": "Relatórios",
+  "/configuracoes": "Configurações",
+};
 
 const screenDetails: Record<ScreenName, { icon: typeof Home; subtitle: string; slug: string }> = {
   Dashboard: { icon: Home, subtitle: "VISÃO GERAL DO SISTEMA", slug: "dashboard" },
@@ -40,24 +50,32 @@ const searchPlaceholders: Record<ScreenName, string> = {
   Configurações: "Buscar configurações...",
 };
 
-interface AppShellProps {
-  activeView: ScreenName;
-  systemHealth: SystemHealthDto;
-  notifications: NotificationDto[];
-  searchableTasks: TaskDto[];
-  searchableEvents: CalendarEventDto[];
-  children: ReactNode;
-}
-
 type SearchResult = { id: string; title: string; subtitle: string; href: string; kind: "task" | "event" | "notification" };
 
-export function AppShell({ activeView, systemHealth, notifications, searchableTasks, searchableEvents, children }: AppShellProps) {
+function resolveScreenName(pathname: string | null): ScreenName {
+  if (!pathname || pathname === "/") return "Dashboard";
+  const normalized = pathname.endsWith("/") && pathname.length > 1 ? pathname.slice(0, -1) : pathname;
+  return routeToScreen[normalized] ?? "Dashboard";
+}
+
+export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const { dashboard } = useAppData();
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
-  const [now, setNow] = useState(new Date());
+  const [now, setNow] = useState<Date | null>(null);
   const [demoMode, setDemoMode] = useState(false);
+
+  const activeView = resolveScreenName(pathname);
+  const notifications = dashboard?.notifications ?? [];
+  const searchableTasks = useMemo(
+    () => (dashboard ? [...dashboard.tasks, ...dashboard.upcomingTasks] : []),
+    [dashboard],
+  );
+  const searchableEvents = dashboard?.events ?? [];
   const unreadCount = notifications.filter(({ isRead }) => !isRead).length;
+
   const searchResults = useMemo<SearchResult[]>(() => {
     const uniqueTasks = [...new Map(searchableTasks.map((task) => [task.id, task])).values()]
       .map((task) => ({ id: task.id, title: task.title, subtitle: task.category, href: "/tarefas", kind: "task" as const }));
@@ -69,6 +87,7 @@ export function AppShell({ activeView, systemHealth, notifications, searchableTa
 
   useEffect(() => {
     setDemoMode(isBrowserDemoMode());
+    setNow(new Date());
     const timer = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(timer);
   }, []);
@@ -122,7 +141,7 @@ export function AppShell({ activeView, systemHealth, notifications, searchableTa
           </div>
         )}
 
-        <SystemStatus health={systemHealth} />
+        <SystemStatus health={dashboard?.systemHealth ?? null} />
 
         <button className="profile-card" type="button">
           <span className="profile-avatar"><img src="/assets/brand/brand-mascot-genie.webp" alt="" width={44} height={44} decoding="sync" /></span>
@@ -146,7 +165,7 @@ export function AppShell({ activeView, systemHealth, notifications, searchableTa
           </button>
           <Link className="icon-button notification-button" aria-label="Notificações" href="/notificacoes"><Bell size={18} />{unreadCount > 0 && <i />}</Link>
           <Link className="icon-button" aria-label="Relatórios e atividade" href="/relatorios"><Activity size={18} /></Link>
-          <div className="clock-block"><strong>{now.toLocaleTimeString("pt-BR", { hour12: false })}</strong><span>{now.toLocaleDateString("pt-BR")}</span></div>
+          <div className="clock-block"><strong>{now ? now.toLocaleTimeString("pt-BR", { hour12: false }) : "--:--:--"}</strong><span>{now ? now.toLocaleDateString("pt-BR") : "--/--/----"}</span></div>
         </header>
         {children}
       </section>
@@ -156,15 +175,17 @@ export function AppShell({ activeView, systemHealth, notifications, searchableTa
   );
 }
 
-function SystemStatus({ health }: { health: SystemHealthDto }) {
+function SystemStatus({ health }: { health: SystemHealthDto | null }) {
+  const dbLabel = !health ? "CARREGANDO" : health.databaseStatus === "available" ? "ONLINE" : "OFFLINE";
+  const dbPositive = health?.databaseStatus === "available";
   return (
     <section className="system-status panel" aria-labelledby="system-status-title">
       <h2 id="system-status-title">STATUS DO SISTEMA</h2>
       <StatusRow label="Servidor" value="LOCAL" positive />
-      <StatusRow label="Banco de Dados" value={health.databaseStatus === "available" ? "ONLINE" : "OFFLINE"} positive={health.databaseStatus === "available"} />
+      <StatusRow label="Banco de Dados" value={dbLabel} positive={dbPositive} />
       <StatusRow label="Conexão" value="LOCAL" positive />
-      <StatusRow label="Último Backup" value={health.lastBackup ?? "Sem registro"} />
-      <StatusRow label="Versão" value={`v${health.appVersion}`} />
+      <StatusRow label="Último Backup" value={health ? health.lastBackup ?? "Sem registro" : "—"} />
+      <StatusRow label="Versão" value={health ? `v${health.appVersion}` : "—"} />
     </section>
   );
 }

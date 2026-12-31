@@ -45,7 +45,7 @@ Respect and maintain the repository's progressive-disclosure layout:
 2. **Decoupled Frontend (Next.js + TypeScript — `src/`):**
    - **Domain / Contracts:** TypeScript interfaces mirroring Tauri DTO contracts and WebKit-safe date/time helpers (`src/domain/date-time.ts`, `ADR 0007`).
    - **Application / Ports & Adapters:** Gateway/repository layer isolating Tauri's `invoke` behind interfaces, falling back to an in-memory gateway when running standalone in a browser.
-   - **Presentation (UI):** Next.js App Router (static export), strict TypeScript (`strict: true`), plain CSS with design-token custom properties in `src/app/styles.css`, modular views, in-app `ConfirmDialog`, `DateTimeFields`, and `CTRL + K` global search modal.
+   - **Presentation (UI):** Next.js App Router (static export) with persistent `AppShell` and shared `AppDataProvider` mounted in `src/app/layout.tsx` (individual route views consume `useAppData()` without wrapping `<AppShell>`), strict TypeScript (`strict: true`), plain CSS with design-token custom properties in `src/app/styles.css`, modular views, in-app `ConfirmDialog`, `DateTimeFields`, and `CTRL + K` global search modal.
 
 ## Testing, Delegation & Verification Discipline
 - **Unit Tests (Rust & TS):** Domain rules, date/time helpers, and in-memory gateway contracts.

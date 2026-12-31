@@ -1,16 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   ArrowRight, CalendarDays, ChartColumn, Check, Clock3, Eye, Pencil, Play, Plus, Tag, Trash2, X,
 } from "lucide-react";
-import type { CreateTaskInput, DashboardDto, TaskDto, TaskPriority, TaskStatus } from "@/domain/dashboard-dto";
+import type { CreateTaskInput, TaskDto, TaskPriority, TaskStatus } from "@/domain/dashboard-dto";
 import { formatCompactTaskDue, parseAppDateTime, toDateTimeLocalValue } from "@/domain/date-time";
-import { GetDashboard } from "@/application/use-cases/get-dashboard";
-import { createDashboardGateway } from "@/infrastructure/dashboard-gateway-factory";
-import { subscribeNotificationUpdates } from "@/infrastructure/notifications-events";
-import { AppShell } from "@/presentation/components/app-shell";
+import { useAppData } from "@/presentation/components/app-data-provider";
 import { ConfirmDialog } from "@/presentation/components/confirm-dialog";
 import { DateTimeFields } from "@/presentation/components/date-time-fields";
 
@@ -29,10 +26,7 @@ function formatCompactDue(task: TaskDto): string {
 }
 
 export function TasksPage() {
-  const gateway = useMemo(() => createDashboardGateway(), []);
-  const [dashboard, setDashboard] = useState<DashboardDto | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const { gateway, dashboard, loading, loadError, setLoadError, refreshDashboard, reloadDashboard } = useAppData();
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [filter, setFilter] = useState<StatusFilter>("all");
@@ -44,29 +38,6 @@ export function TasksPage() {
   const [deleteTarget, setDeleteTarget] = useState<TaskDto | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [savingProgressId, setSavingProgressId] = useState<string | null>(null);
-
-  const refreshDashboard = useCallback(async () => {
-    const snapshot = await new GetDashboard(gateway).execute();
-    setDashboard(snapshot);
-    setLoadError(null);
-    return snapshot;
-  }, [gateway]);
-
-  const loadDashboard = useCallback(async () => {
-    setLoading(true);
-    try {
-      await refreshDashboard();
-    } catch {
-      setLoadError("Não foi possível carregar as tarefas. Tente novamente.");
-    } finally {
-      setLoading(false);
-    }
-  }, [refreshDashboard]);
-
-  useEffect(() => {
-    void loadDashboard();
-    return subscribeNotificationUpdates(() => { void refreshDashboard(); });
-  }, [loadDashboard, refreshDashboard]);
 
   const tasks = dashboard?.tasks ?? [];
   const taskCounts = useMemo(() => ({
@@ -173,15 +144,15 @@ export function TasksPage() {
     }
   };
 
-  if (loading && !dashboard) return <main className="loading-state">Carregando tarefas…</main>;
+  if (loading && !dashboard) return <div className="workspace-loading-state">Carregando tarefas…</div>;
   if (loadError && !dashboard) {
-    return <main className="loading-state error-state"><p role="alert">{loadError}</p><button onClick={() => void loadDashboard()} type="button">Tentar novamente</button></main>;
+    return <div className="workspace-loading-state error-state"><p role="alert">{loadError}</p><button onClick={() => void reloadDashboard("Não foi possível carregar as tarefas. Tente novamente.")} type="button">Tentar novamente</button></div>;
   }
   if (!dashboard) return null;
 
   return (
-    <AppShell activeView="Tarefas" systemHealth={dashboard.systemHealth} notifications={dashboard.notifications} searchableTasks={dashboard.tasks} searchableEvents={dashboard.events}>
-      {loadError && <div className="load-error" role="alert">{loadError} <button onClick={() => void loadDashboard()} type="button">Tentar novamente</button></div>}
+    <>
+      {loadError && <div className="load-error" role="alert">{loadError} <button onClick={() => void reloadDashboard("Não foi possível carregar as tarefas. Tente novamente.")} type="button">Tentar novamente</button></div>}
       <div className="tasks-page-content task-reference-page">
         {mutationError && <div className="load-error" role="alert">{mutationError}</div>}
         {successMessage && <p className="success-message" role="status">{successMessage}</p>}
@@ -366,7 +337,7 @@ export function TasksPage() {
           onConfirm={() => void handleConfirmDeleteTask()}
         />
       )}
-    </AppShell>
+    </>
   );
 }
 

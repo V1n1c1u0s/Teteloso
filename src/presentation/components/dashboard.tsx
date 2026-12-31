@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle, ArrowRight, BookOpen, Briefcase, CalendarDays, Check, CheckCircle2,
@@ -9,10 +9,7 @@ import {
 } from "lucide-react";
 import type { DashboardDto, NotificationDto, TaskDto, TaskStatus } from "@/domain/dashboard-dto";
 import { formatFullDateTimePtBr } from "@/domain/date-time";
-import { GetDashboard } from "@/application/use-cases/get-dashboard";
-import { createDashboardGateway } from "@/infrastructure/dashboard-gateway-factory";
-import { subscribeNotificationUpdates } from "@/infrastructure/notifications-events";
-import { AppShell } from "@/presentation/components/app-shell";
+import { useAppData } from "@/presentation/components/app-data-provider";
 
 const initialCalendarDate = new Date();
 const statusLabels: Record<TaskStatus, string> = {
@@ -45,26 +42,9 @@ function formatNotificationTimestamp(value: string): string {
 }
 
 export function Dashboard() {
-  const gateway = useMemo(() => createDashboardGateway(), []);
-  const [data, setData] = useState<DashboardDto | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const { gateway, dashboard: data, loadError, setLoadError, refreshDashboard, reloadDashboard } = useAppData();
   const [activeFilter, setActiveFilter] = useState<"Todas" | "Em andamento" | "Atrasadas">("Todas");
   const [calendarDate, setCalendarDate] = useState(initialCalendarDate);
-
-  const loadDashboard = useCallback(async () => {
-    try {
-      const snapshot = await new GetDashboard(gateway).execute();
-      setData(snapshot);
-      setLoadError(null);
-    } catch {
-      setLoadError("Não foi possível carregar os dados do painel.");
-    }
-  }, [gateway]);
-
-  useEffect(() => {
-    void loadDashboard();
-    return subscribeNotificationUpdates(() => { void loadDashboard(); });
-  }, [loadDashboard]);
 
   const filteredTasks = useMemo(() => {
     if (!data) return [];
@@ -74,8 +54,8 @@ export function Dashboard() {
   }, [activeFilter, data]);
 
   if (!data) {
-    if (loadError) return <main className="loading-state error-state"><p role="alert">{loadError}</p><button onClick={() => void loadDashboard()} type="button">Tentar novamente</button></main>;
-    return <main className="loading-state">Carregando painel…</main>;
+    if (loadError) return <div className="workspace-loading-state error-state"><p role="alert">{loadError}</p><button onClick={() => void reloadDashboard("Não foi possível carregar os dados do painel.")} type="button">Tentar novamente</button></div>;
+    return <div className="workspace-loading-state">Carregando painel…</div>;
   }
 
   const monthLabel = formatMonthYear(calendarDate);
@@ -86,8 +66,8 @@ export function Dashboard() {
   const overdueSeries = recentHistory.map((point) => point.overdue);
 
   return (
-    <AppShell activeView="Dashboard" systemHealth={data.systemHealth} notifications={data.notifications} searchableTasks={[...data.tasks, ...data.upcomingTasks]} searchableEvents={data.events}>
-      {loadError && <div className="load-error" role="alert">{loadError} <button onClick={() => void loadDashboard()} type="button">Tentar novamente</button></div>}
+    <>
+      {loadError && <div className="load-error" role="alert">{loadError} <button onClick={() => void reloadDashboard("Não foi possível carregar os dados do painel.")} type="button">Tentar novamente</button></div>}
         <div className="dashboard-content">
           <section className="main-column" aria-label="Resumo do dashboard">
             <div className="kpi-grid">
@@ -107,10 +87,10 @@ export function Dashboard() {
 
           <aside className="right-column">
             <CalendarPanel date={calendarDate} monthLabel={monthLabel} onMonthChange={setCalendarDate} tasks={data.upcomingTasks} />
-            <NotificationsPanel notifications={data.notifications} onMarkAll={async () => { try { await gateway.markAllNotificationsRead(); await loadDashboard(); } catch { setLoadError("Não foi possível atualizar as notificações."); } }} />
+            <NotificationsPanel notifications={data.notifications} onMarkAll={async () => { try { await gateway.markAllNotificationsRead(); await refreshDashboard(); } catch { setLoadError("Não foi possível atualizar as notificações."); } }} />
           </aside>
         </div>
-    </AppShell>
+    </>
   );
 }
 
