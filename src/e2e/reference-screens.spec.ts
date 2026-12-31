@@ -288,3 +288,39 @@ test("long task and notification lists stay bounded with internal scrollbars", a
   const pageScrollHeight = await page.evaluate(() => document.documentElement.scrollHeight);
   expect(pageScrollHeight).toBeLessThanOrEqual(960);
 });
+
+test("persistent AppShell keeps sidebar and brand images mounted across route navigation", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.clock.install({ time: new Date("2025-05-24T14:32:08") });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1, name: "DASHBOARD" })).toBeVisible();
+
+  await page.evaluate(() => {
+    const win = window as unknown as Record<string, Element | null>;
+    win.__persistedSidebar = document.querySelector(".sidebar");
+    win.__persistedLockupImg = document.querySelector(".brand-lockup img");
+    win.__persistedAvatarImg = document.querySelector(".profile-avatar img");
+  });
+
+  const nav = page.getByRole("navigation", { name: "Navegação principal" });
+  for (const [label, heading] of [
+    ["Tarefas", "TAREFAS"],
+    ["Agenda", "AGENDA"],
+    ["Notificações", "NOTIFICAÇÕES"],
+    ["Relatórios", "RELATÓRIOS"],
+    ["Configurações", "CONFIGURAÇÕES"],
+    ["Dashboard", "DASHBOARD"],
+  ] as const) {
+    await nav.getByRole("link", { name: label, exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+    const sameNodes = await page.evaluate(() => {
+      const win = window as unknown as Record<string, Element | null>;
+      return (
+        win.__persistedSidebar === document.querySelector(".sidebar")
+        && win.__persistedLockupImg === document.querySelector(".brand-lockup img")
+        && win.__persistedAvatarImg === document.querySelector(".profile-avatar img")
+      );
+    });
+    expect(sameNodes, `Sidebar or brand images remounted when navigating to ${label}`).toBe(true);
+  }
+});

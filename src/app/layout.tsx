@@ -7,6 +7,8 @@ import "@fontsource/barlow-condensed/latin-400.css";
 import "@fontsource/barlow-condensed/latin-500.css";
 import "@fontsource/barlow-condensed/latin-600.css";
 import "@fontsource/barlow-condensed/latin-700.css";
+import { AppDataProvider } from "@/presentation/components/app-data-provider";
+import { AppShell } from "@/presentation/components/app-shell";
 import "./styles.css";
 
 export const metadata: Metadata = {
@@ -24,7 +26,11 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <link rel="preload" as="image" href="/assets/brand/brand-lockup-teteloso.webp" type="image/webp" />
         <link rel="preload" as="image" href="/assets/brand/brand-mascot-genie.webp" type="image/webp" />
       </head>
-      <body>{children}</body>
+      <body>
+        <AppDataProvider>
+          <AppShell>{children}</AppShell>
+        </AppDataProvider>
+      </body>
     </html>
   );
 }
