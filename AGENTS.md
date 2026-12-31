@@ -9,7 +9,7 @@
 ## Key Directories
 - `prompts/system/` & `prompts/tasks/` — System rules, scoped task briefs, and `prompts/tasks/task-brief-template.md`.
 - `data/raw/` & `data/processed/` — Unprocessed source inputs and processed brand outputs.
-- `public/assets/` — Single committed source of truth for runtime brand SVGs (auto-synced to ignored `src/public/assets/brand/` via `npm --prefix src run sync:assets` on `predev`/`prebuild`).
+- `public/assets/` — Single committed source of truth for canonical brand SVGs, auto-synced (alongside generated 2× Retina `.webp` runtime derivatives) to ignored `src/public/assets/brand/` via `npm --prefix src run sync:assets` on `predev`/`prebuild`.
 - `infra/` — Automation scripts and pipelines (`infra/brand/`, `infra/simulation/`).
 - `evals/tests/`, `evals/traces/`, `evals/scorecards/` — Verification tests, trace outputs, and scorecards (`evals/scorecards/scorecard-template.md`).
 - `PLANNING/` — `PLAN.md`, `BACKLOG.md`, `CHANGELOG.md`, and `adr/`.
