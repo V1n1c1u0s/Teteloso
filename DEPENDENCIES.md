@@ -11,14 +11,14 @@
 - **OpenCode CLI** — Agentic coding assistant and repository workflow runner.
 
 ## Application Stack (Tauri 2 + Rust + Next.js)
-- **Next.js (`^15.5`) & React (`^18.3`) & TypeScript (`strict: true`)** — Static-exported desktop UI (`pt-BR`), typed DTOs, and component layer (`src/`).
+- **Next.js (`^16.5`) & React (`^19.3`) & TypeScript (`^7.1`, `strict: true`)** — Static-exported desktop UI (`pt-BR`), typed DTOs, and component layer (`src/`).
 - **Bundled UI Fonts** — `@fontsource/inter` (primary UI font) and `@fontsource/barlow-condensed` (Dashboard display accents); zero runtime font CDN required.
 - **UI Iconography** — `lucide-react` for consistent vector UI icons.
 - **Playwright (`@playwright/test`)** — Development-only browser screenshots and E2E flows (`npm --prefix src run test:e2e`); install Chromium with `cd src && npx playwright install chromium`.
 - **Biome (`@biomejs/biome`)** — Fast frontend linter configured in `src/biome.json` (`npm --prefix src run lint`) and enforced in CI.
 - **sharp** — Development-only reference screenshot comparison (`npm --prefix src run compare:references`) and desktop/tray icon generation (`node infra/brand/build-app-icons.mjs`).
 - **Encrypted SQLite (`rusqlite` `0.44` with `bundled-sqlcipher-vendored-openssl`)** — Local-first persistence with versioned migrations (`v1`–`v6`), UTC RFC 3339 timestamps, fail-closed downgrade guard, encrypted pre-migration snapshots, `CHECK` constraints, cached `PRAGMA quick_check`, and passphrase-protected `sqlcipher_export` backups.
-- **OS Credential Store (`keyring`)** — Database encryption keys stored via native persistent backends (`apple-native` on macOS/iOS, `windows-native` on Windows, `linux-native-sync-persistent` + `crypto-rust` on Linux). No plaintext key fallback is supported.
+- **OS Credential Store (`keyring` `4.x`)** — Database encryption keys stored via native persistent backends enabled by the default `v1` feature (`apple-native-keyring-store/keychain` on macOS, `windows-native-keyring-store` on Windows, `zbus-secret-service-keyring-store` with `crypto-rust` on Linux). No plaintext key fallback is supported.
 - **Native Desktop Integrations (Rust crates):**
   - `tauri` (`tray-icon`, `image-png`), `tauri-plugin-notification`, and `tauri-plugin-opener` for cross-platform notifications, Menu Bar tray support, and allowlisted external browser opening.
   - macOS-only `objc2`, `objc2-app-kit`, `objc2-foundation`, `objc2-user-notifications`, and `block2` for native `UNUserNotificationCenter` banners, `Cmd+Q` Dock-hiding lifecycle, and runtime transparent Dock icons (`ADR 0005`, `ADR 0006`).
