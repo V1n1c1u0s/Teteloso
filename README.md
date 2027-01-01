@@ -12,6 +12,7 @@
 <p align="center">
   <a href="#preview">Preview</a> ·
   <a href="#get-started">Get started</a> ·
+  <a href="#security-backup--recovery">Security &amp; Backup</a> ·
   <a href="#project-structure">Project structure</a>
 </p>
 
@@ -69,7 +70,7 @@ Cargo fetches and builds the Rust dependencies the first time you run a Rust or 
 npm --prefix src run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Browser mode uses an in-memory data gateway; changes are not persisted after the page reloads.
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000). Browser mode uses an in-memory data gateway (indicated by the `Modo demonstração` banner); changes are not persisted after the page reloads.
 
 ### Run the desktop shell
 
@@ -101,6 +102,12 @@ npm --prefix src run build
 
 The static export is written to `src/out/`.
 
+## Security, Backup & Recovery
+
+- **Encrypted at rest:** Desktop data is stored locally in SQLCipher-encrypted SQLite (`v1`–`v6`) keyed by a random 256-bit key in the host OS credential store (Apple Keychain on macOS, Windows Credential Manager on Windows, D-Bus Secret Service on Linux). Debug builds (`cargo tauri dev`) are isolated from release user data ([ADR 0004](PLANNING/adr/0004-debug-and-release-storage-isolation.md)).
+- **Encrypted backups & recovery:** Export passphrase-protected backups from **Configurações → Backup** (12–128 characters, no leading/trailing spaces, >= 6 distinct characters and >= 4 words or >= 2 character classes; 60s cooldown; automatic retention of the 10 most recent backups). To recover a backup after losing OS keyring access or switching machines, open the exported `teteloso-backup-*.sqlite3` file with the `sqlcipher` CLI using your recovery passphrase (`PRAGMA key = '<passphrase>';` then `PRAGMA integrity_check;`). Full threat model and recovery steps live in [ADR 0009](PLANNING/adr/0009-security-threat-model-and-key-recovery.md).
+- **Signing & release packaging:** See [PLANNING/RELEASE.md](PLANNING/RELEASE.md) for local macOS signing, Developer ID + Hardened Runtime + Apple Notarization requirements, and cross-platform keyring smoke tests.
+
 ## Development checks
 
 Run these from the repository root:
@@ -110,22 +117,32 @@ npm --prefix src run lint
 npm --prefix src run typecheck
 npm --prefix src test
 npm --prefix src run build
+npm --prefix src run test:e2e
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml
+cargo check --manifest-path src-tauri/Cargo.toml --release
+python3 -m unittest discover -s evals/tests -p 'test_brand_svg.py' -v
 ```
+
+For isolated synthetic desktop testing (`TETELOSO_TEST_PROFILE` / `TETELOSO_TEST_CLOCK`), see [infra/simulation/README.md](infra/simulation/README.md).
 
 ## Project structure
 
 ```text
-src/                         Next.js UI, TypeScript contracts, and gateways
-src-tauri/src/domain/        Rust domain entities and business rules
-src-tauri/src/application/   Use cases and repository ports
-src-tauri/src/infrastructure/ Persistence and system integrations
-src-tauri/src/interfaces/    Tauri commands and DTO adapters
-PLANNING/adr/                Architecture Decision Records (ADRs)
-public/assets/brand/         Runtime logo and mascot assets
-data/raw/ui/                 Dashboard design reference
+src/                          Next.js UI, TypeScript contracts, gateways, and Playwright E2E
+src-tauri/src/domain/         Rust domain entities, value objects, and UTC time rules
+src-tauri/src/application/    Use cases and repository/telemetry ports
+src-tauri/src/infrastructure/ SQLCipher persistence, OS keyring, and native macOS notifications
+src-tauri/src/interfaces/     Async Tauri commands, wire DTOs, and AppState
+src-tauri/capabilities/       Least-privilege Tauri v2 capability manifest
+infra/                        Brand asset scripts (infra/brand/) and simulation runbook (infra/simulation/)
+evals/                        Automated SVG checks (evals/tests/), traces, and verification scorecards
+prompts/                      System architecture rules and scoped task briefs
+PLANNING/                     Roadmap, backlog, changelog, RELEASE.md, and ADRs (PLANNING/adr/README.md)
+.github/                      CI workflows (ci.yml) and Dependabot configuration
+public/assets/brand/          Single committed source of canonical brand SVGs
+data/raw/                     Raw brand artwork and UI design references
 ```
 
 ## Built with
