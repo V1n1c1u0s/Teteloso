@@ -21,9 +21,10 @@
 | Playwright E2E | `npm --prefix src run test:e2e` | Pass (16 passed in 13.7s; run with port-binding permission outside sandbox) |
 | Brand SVG eval | `python3 -m unittest discover -s evals/tests -p 'test_brand_svg.py' -v` | Pass (4 passed) |
 | npm audit (all deps) | `npm --prefix src audit --audit-level=low` | Pass (0 vulnerabilities; verified during Task 10 pass, no dependency changes made) |
-| Rust supply chain (`cargo-deny`) | — | `UNVERIFIED` locally (`cargo-deny` binary not installed; `Cargo.lock` verified 100% `crates.io` with zero wildcard versions in `Cargo.toml`; enforced in CI via `check advisories bans sources`) |
+| Rust supply chain (`cargo-deny`) | `check advisories bans sources` (CI job `rust-advisories`) | `bans ok`, `sources ok`; CI flagged `RUSTSEC-2026-0752` in `zbus 5.19.2` → resolved by updating `zbus` & `zbus_macros` to `5.19.3` in `src-tauri/Cargo.lock` (awaiting CI re-run) |
 
 - **Evidence paths:**
+  - `RUSTSEC-2026-0752`: `src-tauri/Cargo.lock` (`zbus` & `zbus_macros` `5.19.2` → `5.19.3`)
   - `SEC-02` & `SEC-11` (Rust): `src-tauri/src/lib.rs`
   - `SEC-03`: `src-tauri/src/infrastructure/persistence/encrypted_sqlite.rs`, `src-tauri/src/infrastructure/persistence/repositories.rs`, `src-tauri/src/lib.rs`
   - `SEC-06`: `.github/workflows/ci.yml`, `src-tauri/deny.toml`
