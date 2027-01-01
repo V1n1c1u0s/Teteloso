@@ -318,8 +318,13 @@ fn install_macos_terminate_guard<F: Fn() -> bool + Send + Sync + 'static>(should
         _sender: *mut AnyObject,
     ) -> usize {
         if let Some(callback) = MACOS_SHOULD_TERMINATE.get() {
-            if !callback() {
-                return NS_TERMINATE_CANCEL;
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(callback)) {
+                Ok(false) => return NS_TERMINATE_CANCEL,
+                Ok(true) => return NS_TERMINATE_NOW,
+                Err(_) => {
+                    eprintln!("macOS terminate callback panicked; allowing termination");
+                    return NS_TERMINATE_NOW;
+                }
             }
         }
         NS_TERMINATE_NOW
@@ -442,7 +447,7 @@ fn navigation_guard_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R>
     let builder = tauri::plugin::Builder::new("navigation-guard")
         .on_navigation(|_webview, url| is_allowed_navigation_url(url, cfg!(debug_assertions)));
 
-    // Freeze `Object.prototype` in release builds only: Next.js 15's dev-only `next-devtools`
+    // Freeze `Object.prototype` in release builds only: Next.js's dev-only `next-devtools`
     // bundle assigns `toString` on plain objects and throws under a frozen `Object.prototype`,
     // whereas the production static export (`src/out/`) runs cleanly with it frozen.
     #[cfg(not(debug_assertions))]

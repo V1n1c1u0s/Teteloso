@@ -8,8 +8,11 @@ use std::{
 use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension};
 use thiserror::Error;
+use zeroize::Zeroizing;
 
 use crate::domain::time::{format_utc_rfc3339, parse_timestamp_utc};
+
+const SQLITE_SIDECAR_SUFFIXES: [&str; 3] = ["-journal", "-wal", "-shm"];
 
 const INITIAL_SCHEMA: &str = include_str!("migrations/v1_initial_schema.sql");
 const REFERENCE_DATA_SCHEMA: &str = include_str!("migrations/v2_reference_data.sql");
@@ -23,6 +26,8 @@ pub(crate) const LATEST_SCHEMA_VERSION: i64 = 6;
 pub enum DatabaseError {
     #[error("database encryption key cannot be empty")]
     EmptyKey,
+    #[error("database encryption key could not be applied")]
+    KeySetupFailed,
     #[error("database encryption is unavailable in this SQLite build")]
     EncryptionUnavailable,
     #[error("database cannot be opened with the stored key; the key may be missing or incorrect, or the database may be damaged. The existing file was left unchanged")]
@@ -55,14 +60,14 @@ impl EncryptedDatabase {
                 .parent()
                 .filter(|parent| !parent.as_os_str().is_empty())
             {
-                create_private_dir_all(parent)?;
+                ensure_non_symlink_parent_dir(parent)?;
             }
             created_file = prepare_database_file(path)?;
         }
 
         let open_result = (|| -> Result<Self, DatabaseError> {
             let connection = Connection::open(path)?;
-            connection.pragma_update(None, "key", key)?;
+            apply_sqlcipher_key(&connection, key)?;
             connection.pragma_update(None, "foreign_keys", "ON")?;
             Self::verify_encryption(&connection)?;
             Self::migrate(&connection, (!is_in_memory).then_some(path), key)?;
@@ -378,7 +383,7 @@ pub(crate) fn export_encrypted_sqlite_snapshot(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
     {
-        create_private_dir_all(parent)?;
+        ensure_non_symlink_parent_dir(parent)?;
     }
 
     match fs::symlink_metadata(destination) {
@@ -503,7 +508,65 @@ fn create_private_dir_all(dir: &Path) -> Result<(), std::io::Error> {
     Ok(())
 }
 
+fn apply_sqlcipher_key(connection: &Connection, key: &str) -> Result<(), DatabaseError> {
+    if key.contains('\0') {
+        return Err(DatabaseError::KeySetupFailed);
+    }
+
+    let escaped_len = key.len() + key.bytes().filter(|&byte| byte == b'\'').count();
+    let mut pragma = Zeroizing::new(String::with_capacity(
+        "PRAGMA key = '';".len() + escaped_len,
+    ));
+    pragma.push_str("PRAGMA key = '");
+    for ch in key.chars() {
+        if ch == '\'' {
+            pragma.push_str("''");
+        } else {
+            pragma.push(ch);
+        }
+    }
+    pragma.push_str("';");
+
+    connection
+        .execute_batch(pragma.as_str())
+        .map_err(|_| DatabaseError::KeySetupFailed)
+}
+
+fn ensure_non_symlink_parent_dir(parent: &Path) -> Result<(), std::io::Error> {
+    match fs::symlink_metadata(parent) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(std::io::Error::other(
+            "database parent directory cannot be a symlink",
+        )),
+        Ok(meta) if !meta.is_dir() => Err(std::io::Error::other(
+            "database parent path is not a directory",
+        )),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => create_private_dir_all(parent),
+        Err(error) => Err(error),
+    }
+}
+
+fn sidecar_path_for(path: &Path, suffix: &str) -> PathBuf {
+    let mut sidecar = path.as_os_str().to_os_string();
+    sidecar.push(suffix);
+    PathBuf::from(sidecar)
+}
+
 fn prepare_database_file(path: &Path) -> Result<bool, std::io::Error> {
+    for suffix in SQLITE_SIDECAR_SUFFIXES {
+        let sidecar = sidecar_path_for(path, suffix);
+        match fs::symlink_metadata(&sidecar) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(std::io::Error::other(
+                    "database sidecar path cannot be a symlink",
+                ));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+
     match fs::symlink_metadata(path) {
         Ok(meta) => {
             if meta.file_type().is_symlink() {
@@ -564,19 +627,22 @@ pub(crate) fn restrict_directory_permissions(_dirs: &[PathBuf]) -> Result<(), st
 }
 
 #[cfg(unix)]
+fn is_regular_non_symlink_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_file())
+}
+
+#[cfg(unix)]
 pub(crate) fn restrict_database_file_permissions(path: &Path) -> Result<(), std::io::Error> {
     use std::os::unix::fs::PermissionsExt;
 
     let file_mode = fs::Permissions::from_mode(0o600);
-    if path.is_file() {
+    if is_regular_non_symlink_file(path) {
         fs::set_permissions(path, file_mode.clone())?;
     }
-    for suffix in ["-journal", "-wal", "-shm"] {
-        let mut sidecar = path.as_os_str().to_os_string();
-        sidecar.push(suffix);
-        let sidecar_path = Path::new(&sidecar);
-        if sidecar_path.is_file() {
-            fs::set_permissions(sidecar_path, file_mode.clone())?;
+    for suffix in SQLITE_SIDECAR_SUFFIXES {
+        let sidecar_path = sidecar_path_for(path, suffix);
+        if is_regular_non_symlink_file(&sidecar_path) {
+            fs::set_permissions(&sidecar_path, file_mode.clone())?;
         }
     }
     Ok(())
@@ -1033,5 +1099,39 @@ mod tests {
             assert!(symlink_target.is_file());
             assert_eq!(std::fs::read(&symlink_target).unwrap(), b"preserve");
         }
+    }
+
+    #[test]
+    fn key_setup_error_never_leaks_secret_key() {
+        let secret = "super-secret-0123456789abcdef\0bad";
+        let err = EncryptedDatabase::open(":memory:", secret).err().unwrap();
+        assert!(matches!(err, DatabaseError::KeySetupFailed));
+        assert!(!err.to_string().contains("super-secret"));
+        assert!(!format!("{err:?}").contains("super-secret"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_sidecar_symlink_without_changing_target_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let external_target = directory.path().join("external.txt");
+        std::fs::write(&external_target, b"keep-mode").unwrap();
+        std::fs::set_permissions(&external_target, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let db_path = directory.path().join("teteloso.sqlite3");
+        let wal_symlink = directory.path().join("teteloso.sqlite3-wal");
+        std::os::unix::fs::symlink(&external_target, &wal_symlink).unwrap();
+
+        assert!(EncryptedDatabase::open(&db_path, "sidecar-symlink-key").is_err());
+        super::restrict_database_file_permissions(&db_path).unwrap();
+
+        let mode = std::fs::metadata(&external_target)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o644);
     }
 }

@@ -23,6 +23,16 @@ use crate::{
 
 const TEST_NOTIFICATION_COOLDOWN: Duration = Duration::from_secs(5);
 
+pub struct BackupSlotGuard {
+    in_progress: Arc<AtomicBool>,
+}
+
+impl Drop for BackupSlotGuard {
+    fn drop(&mut self) {
+        self.in_progress.store(false, Ordering::SeqCst);
+    }
+}
+
 #[derive(Clone)]
 pub struct AppState {
     connection: Arc<Mutex<Connection>>,
@@ -31,6 +41,7 @@ pub struct AppState {
     test_now: Option<Timestamp>,
     allow_exit: Arc<AtomicBool>,
     last_test_notification: Arc<Mutex<Option<Instant>>>,
+    backup_in_progress: Arc<AtomicBool>,
 }
 
 impl AppState {
@@ -42,6 +53,7 @@ impl AppState {
             test_now: None,
             allow_exit: Arc::new(AtomicBool::new(false)),
             last_test_notification: Arc::new(Mutex::new(None)),
+            backup_in_progress: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -57,6 +69,7 @@ impl AppState {
             test_now: Some(test_now),
             allow_exit: Arc::new(AtomicBool::new(false)),
             last_test_notification: Arc::new(Mutex::new(None)),
+            backup_in_progress: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -108,5 +121,36 @@ impl AppState {
         }
         *last = Some(now);
         true
+    }
+
+    pub fn try_acquire_backup_slot(&self) -> Option<BackupSlotGuard> {
+        self.backup_in_progress
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| BackupSlotGuard {
+                in_progress: self.backup_in_progress.clone(),
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use crate::infrastructure::persistence::encrypted_sqlite::EncryptedDatabase;
+
+    use super::AppState;
+
+    #[test]
+    fn backup_slot_guard_blocks_overlap_and_releases_on_drop() {
+        let db = EncryptedDatabase::open(":memory:", "state-test-key").unwrap();
+        let state = AppState::new(db.into_shared_connection(), PathBuf::from("backups"));
+
+        let first = state.try_acquire_backup_slot();
+        assert!(first.is_some());
+        assert!(state.try_acquire_backup_slot().is_none());
+
+        drop(first);
+        assert!(state.try_acquire_backup_slot().is_some());
     }
 }

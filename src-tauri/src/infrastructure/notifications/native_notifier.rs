@@ -105,7 +105,9 @@ mod macos {
                 completion_handler: &block2::DynBlock<dyn Fn()>,
             ) {
                 if let Some(callback) = ON_NOTIFICATION_CLICK.get() {
-                    callback();
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(callback)).is_err() {
+                        eprintln!("macOS notification click callback panicked");
+                    }
                 }
                 completion_handler.call(());
             }
