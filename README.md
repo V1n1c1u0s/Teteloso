@@ -31,7 +31,7 @@ teteloso is a desktop-first productivity app designed around a clear, at-a-glanc
 ### At a glance
 
 - **Six integrated views** — Dashboard, Tarefas, Agenda, Notificações, Relatórios, and Configurações in a dark sci-fi `pt-BR` interface.
-- **Fast navigation** with global task search using <kbd>Ctrl</kbd> + <kbd>K</kbd>.
+- **Fast navigation** with global search (tasks, calendar events, and notifications) using <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>K</kbd>.
 - **Local-first encrypted persistence** via Rust/Tauri, SQLCipher-backed SQLite (`v1`–`v6`), OS keyring key management, fail-closed schema downgrade guards, passphrase-protected encrypted backups, and strict debug/release storage isolation.
 - **Native desktop notifications & background mode** — scheduled task/calendar reminders, rich macOS banners via `UNUserNotificationCenter`, Menu Bar tray icon, and `Cmd+Q` hide-from-Dock background execution.
 
@@ -41,7 +41,7 @@ teteloso is a desktop-first productivity app designed around a clear, at-a-glanc
 
 ### Requirements
 
-- Node.js **22.12 or newer** and npm
+- Node.js **24.0 or newer** (Node 26 LTS recommended) and npm
 - Rust stable toolchain and Cargo ([install Rust](https://rustup.rs/))
 - Tauri CLI v2 and the platform prerequisites from the [Tauri setup guide](https://v2.tauri.app/start/prerequisites/)
   - **macOS:** Xcode Command Line Tools (`xcode-select --install`)

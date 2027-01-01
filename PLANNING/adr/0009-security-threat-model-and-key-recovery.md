@@ -1,6 +1,6 @@
 # ADR 0009: Security Threat Model, Key Recovery, and Release-Signing Posture
 
-- **Status:** Accepted
+- **Status:** Accepted (Amended 2027-01-01)
 - **Date:** 2026-12-29
 
 ## Context
@@ -24,7 +24,7 @@
 ### 3. Encrypted Backup and Key Recovery Procedure
 - Users can create passphrase-protected encrypted backups from **Configurações → Backup** (`create_encrypted_backup`, held in `Zeroizing<String>` and never logged or persisted). Recovery passphrases are validated identically in Rust (`domain::value_objects::validate_backup_passphrase`) and TypeScript (`src/domain/backup-passphrase.ts`) without mutating user input: 12–128 Unicode scalar characters, no leading/trailing whitespace or control characters, at least 6 distinct characters, and either at least 4 whitespace-separated words or at least 2 character classes (lowercase, uppercase, digit, symbol).
 - Backups are written atomically via `sqlcipher_export` (SQLCipher 4 default KDF >= 256,000 PBKDF2-SHA512 iterations) into `<db_parent>/backups/` (preserving debug/release/test-profile isolation) with `O_CREAT | O_EXCL` `0o600` Unix permissions and recorded in the `backups` table (`Status do Sistema` + recent backup list).
-- **Rate-limiting, retention, and snapshot cleanup:** `create_encrypted_backup` enforces a 60-second minimum cooldown (`BACKUP_RATE_LIMITED`) and automatically prunes encrypted backup files + database history rows beyond the 10 most recent entries (`MAX_RETAINED_BACKUPS = 10`, never following symlinks). `send_test_notification` enforces a 5-second cooldown (`NOTIFICATION_RATE_LIMITED`). Encrypted pre-migration snapshots (`<stem>.pre-v<N>.sqlite3.bak`) are retained during the upgrade launch for rollback safety and automatically deleted on a subsequent healthy open once `PRAGMA quick_check == "ok"` succeeds (ignoring symlinks).
+- **Rate-limiting, retention, and snapshot cleanup:** `create_encrypted_backup` enforces a 60-second minimum cooldown (`BACKUP_RATE_LIMITED`) atomically across concurrent IPC invocations—combining an RAII in-flight slot guard on `AppState` (`BackupSlotGuard`) with an in-lock `WHERE status = 'completed'` timestamp check inside `SqliteBackupRepository` (preventing concurrent TOCTOU bursts and ensuring `'failed'` rows cannot evict the cooldown reference)—and automatically prunes encrypted backup files + database history rows beyond the 10 most recent entries (`MAX_RETAINED_BACKUPS = 10`, never following symlinks). `send_test_notification` enforces a 5-second cooldown (`NOTIFICATION_RATE_LIMITED`). Encrypted pre-migration snapshots (`<stem>.pre-v<N>.sqlite3.bak`) are retained during the upgrade launch for rollback safety and automatically deleted on a subsequent healthy open once `PRAGMA quick_check == "ok"` succeeds (ignoring symlinks).
 - **Recovery (lost keyring or machine migration):**
   1. Locate the exported `teteloso-backup-*.sqlite3` file from the backups directory (or the user's offline copy).
   2. Open it with the SQLCipher CLI (`sqlcipher <backup>.sqlite3`) using `PRAGMA key = '<recovery-passphrase>';` and verify `PRAGMA integrity_check;`.

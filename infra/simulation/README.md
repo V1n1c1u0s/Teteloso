@@ -9,14 +9,14 @@ From the repository root:
 ```sh
 TETELOSO_TEST_PROFILE=task5-demo \
 TETELOSO_TEST_SEED=1 \
-TETELOSO_TEST_CLOCK=2025-05-24T14:32:08 \
+TETELOSO_TEST_CLOCK=2025-05-24T14:32:08Z \
 cargo tauri dev --config src-tauri/tauri.conf.json
 ```
 
 The disposable database is stored at:
 `src-tauri/target/teteloso-test-profiles/task5-demo/teteloso.sqlite3`
 
-The profile name is restricted to lowercase letters, digits, and hyphens. Its encryption key is stored under the separate OS credential-store service `com.teteloso.desktop.test-profile`, keyed by profile name; the production credential entry is not read or written. SQLCipher remains enabled. `TETELOSO_TEST_CLOCK` freezes application business-time for repeatable daily workflows. Use a later ISO local time on the next launch to simulate another day while keeping the same profile.
+The profile name is restricted to lowercase letters, digits, and hyphens. Its encryption key is stored under the separate OS credential-store service `com.teteloso.desktop.test-profile`, keyed by profile name; the production credential entry is not read or written. SQLCipher remains enabled. `TETELOSO_TEST_CLOCK` freezes application business-time for repeatable daily workflows. Pass an RFC 3339 UTC/offset timestamp (e.g., `2025-05-24T14:32:08Z`) for timezone-independent runs across hosts (legacy naive local ISO date-times also remain accepted as a backward-compatible fallback).
 
 The fixture has 42 fictional tasks, 16 calendar events (including an overlapping pair), 8 notifications, 42 history records, and a test backup. It covers progress/status boundaries, priorities, tags, categories, deadlines, overlapping/empty calendar periods, and read/unread notification states. Seed IDs are stable and inserts are idempotent; repeating the seed does not duplicate or overwrite changed rows.
 
@@ -26,7 +26,7 @@ To reset only this named disposable profile and reseed it, opt in explicitly:
 TETELOSO_TEST_PROFILE=task5-demo \
 TETELOSO_TEST_RESET=1 \
 TETELOSO_TEST_SEED=1 \
-TETELOSO_TEST_CLOCK=2025-05-24T14:32:08 \
+TETELOSO_TEST_CLOCK=2025-05-24T14:32:08Z \
 cargo tauri dev --config src-tauri/tauri.conf.json
 ```
 

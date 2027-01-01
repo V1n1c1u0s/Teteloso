@@ -52,11 +52,12 @@ Before tagging `v0.1.0`, verify real OS credential-store behavior on each target
 
 ## 3. Pre-`v0.1.0` Release Checklist
 
-1. **Automated CI gates green on `main`:**
-   - Frontend: `biome lint`, `tsc --noEmit`, `vitest run`, `next build`, `npm audit --audit-level=moderate`, `playwright test`.
+1. **Automated CI gates green on `main` (`.github/workflows/ci.yml`):**
+   - Frontend: `biome lint`, `tsc --noEmit`, `vitest run`, `next build`, `npm audit --audit-level=moderate`.
    - Rust: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo check --release`, `cargo deny check advisories bans sources`.
    - Evals: `python3 -m unittest discover -s evals/tests -p 'test_brand_svg.py' -v`.
-2. **Existing-DB upgrade smoke test:** Launch `cargo tauri dev` and a bundled `cargo tauri build` against an existing encrypted `v5` database; confirm seamless upgrade to `v6`, creation of the encrypted `0600` `.pre-v6.sqlite3.bak` snapshot on the upgrade launch, and automatic snapshot removal on the next healthy launch (`PRAGMA quick_check == "ok"`).
-3. **Encrypted backup & CLI recovery spot-check:** Create a backup from **Configurações → Backup**, confirm `0600` permissions, and verify decryption with `sqlcipher <backup>.sqlite3` (`PRAGMA key`, `PRAGMA integrity_check`).
-4. **Signing, notarization, and platform smoke tests:** Complete Sections 1 and 2 above.
-5. **Tag release on `main`:** Create an annotated/signed semantic version tag (`v0.1.0`) on the verified `main` commit.
+2. **Local browser E2E verification:** Run `npm --prefix src run test:e2e` (Playwright) locally against the release candidate commit (not executed in Ubuntu CI).
+3. **Existing-DB upgrade smoke test:** Launch `cargo tauri dev` and a bundled `cargo tauri build` against an existing encrypted `v5` database; confirm seamless upgrade to `v6`, creation of the encrypted `0600` `.pre-v6.sqlite3.bak` snapshot on the upgrade launch, and automatic snapshot removal on the next healthy launch (`PRAGMA quick_check == "ok"`).
+4. **Encrypted backup & CLI recovery spot-check:** Create a backup from **Configurações → Backup**, confirm `0600` permissions, and verify decryption with `sqlcipher <backup>.sqlite3` (`PRAGMA key`, `PRAGMA integrity_check`).
+5. **Signing, notarization, and platform smoke tests:** Complete Sections 1 and 2 above.
+6. **Tag release on `main`:** Create an annotated/signed semantic version tag (`v0.1.0`) on the verified `main` commit.
