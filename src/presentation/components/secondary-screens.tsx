@@ -9,6 +9,10 @@ import {
   Tag, Trash2, TrendingUp, Video, X,
 } from "lucide-react";
 import type { DashboardGateway } from "@/application/ports/dashboard-gateway";
+import {
+  BACKUP_PASSPHRASE_ERROR_MESSAGE,
+  isValidBackupPassphrase,
+} from "@/domain/backup-passphrase";
 import type { BackupRecordDto, CalendarEventDto, CalendarEventInput, DashboardDto, NotificationDto } from "@/domain/dashboard-dto";
 import {
   addHoursToLocalInput, computeAgendaHourBounds, defaultEventSlot,
@@ -669,8 +673,8 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
   const handleCreateBackup = async (event: FormEvent) => {
     event.preventDefault();
     setBackupFeedback(null);
-    if (backupPassphrase.trim().length < 12) {
-      setBackupFeedback({ kind: "error", text: "A frase-chave de recuperação deve ter pelo menos 12 caracteres." });
+    if (!isValidBackupPassphrase(backupPassphrase)) {
+      setBackupFeedback({ kind: "error", text: BACKUP_PASSPHRASE_ERROR_MESSAGE });
       return;
     }
     if (backupPassphrase !== backupConfirm) {
@@ -785,13 +789,24 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
       </section>
     )}
     {tab === "Aparência" && <section className="panel settings-panel"><div className="panel-heading"><h2>Tema e Aparência</h2></div><p className="settings-footnote">As opções selecionadas ficam salvas neste dispositivo.</p><div className="appearance-row"><span>Tema</span><div className="choice-group">{(["Claro", "Escuro", "Automático"] as const).map((theme) => <button className={preferences.theme === theme ? "chosen" : ""} key={theme} onClick={() => setPreferences((current) => ({ ...current, theme }))} type="button">{theme}</button>)}</div></div><div className="appearance-row"><span>Cor Principal</span><div className="color-choices">{accentColors.map((color) => <button aria-label={`Selecionar cor ${color}`} aria-pressed={preferences.accent === color} className={preferences.accent === color ? "chosen" : ""} key={color} onClick={() => setPreferences((current) => ({ ...current, accent: color }))} style={{ "--swatch": color } as React.CSSProperties} type="button" />)}</div></div></section>}
-    {tab === "Privacidade" && <section className="panel settings-panel"><div className="panel-heading"><h2>Privacidade</h2></div><p className="settings-footnote">Seus dados de tarefas permanecem no dispositivo e são armazenados no banco de dados local criptografado.</p><div className="about-health"><span>Banco de dados</span><strong className={health.databaseStatus === "available" ? "positive" : "negative"}>{health.databaseStatus === "available" ? "DISPONÍVEL" : "INDISPONÍVEL"}</strong></div></section>}
+    {tab === "Privacidade" && (
+      <section className="panel settings-panel">
+        <div className="panel-heading"><h2>Privacidade</h2></div>
+        <p className="settings-footnote">
+          Seus dados de tarefas, agenda e notificações permanecem exclusivamente neste dispositivo em um banco SQLite criptografado (SQLCipher) protegido pelo chaveiro do sistema operacional.
+        </p>
+        <p className="settings-footnote">
+          Retenção local: o aplicativo mantém automaticamente apenas os 10 backups criptografados mais recentes e remove snapshots pré-migração antigos após uma reinicialização íntegra verificada.
+        </p>
+        <div className="about-health"><span>Banco de dados</span><strong className={health.databaseStatus === "available" ? "positive" : "negative"}>{health.databaseStatus === "available" ? "DISPONÍVEL" : "INDISPONÍVEL"}</strong></div>
+      </section>
+    )}
     {tab === "Backup" && (
       <section className="panel settings-panel">
         <div className="panel-heading"><h2>Backup Local Criptografado</h2></div>
         <div className="about-health"><span>Último backup</span><strong>{health.lastBackup ?? "Sem registro"}</strong></div>
         <p className="settings-footnote">
-          Exporte uma cópia criptografada com SQLCipher protegida por uma frase-chave de recuperação (mínimo de 12 caracteres). A frase-chave nunca é salva ou exibida pelo aplicativo.
+          Exporte uma cópia criptografada com SQLCipher protegida por uma frase-chave de recuperação (12 a 128 caracteres, sem espaços nas pontas, com ao menos 6 caracteres diferentes e 2 tipos — letras, números ou símbolos — ou 4 palavras). A frase-chave nunca é salva ou exibida pelo aplicativo.
         </p>
         <form className="backup-form" onSubmit={(event) => void handleCreateBackup(event)}>
           <label className="backup-field">
@@ -800,7 +815,8 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
               type="password"
               autoComplete="new-password"
               minLength={12}
-              placeholder="Mínimo de 12 caracteres"
+              maxLength={128}
+              placeholder="Ex.: cafe livro nuvem pedra ou frase com letras e números"
               value={backupPassphrase}
               onChange={(event) => setBackupPassphrase(event.target.value)}
               disabled={creatingBackup}
@@ -813,6 +829,7 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
               type="password"
               autoComplete="new-password"
               minLength={12}
+              maxLength={128}
               placeholder="Repita a frase-chave"
               value={backupConfirm}
               onChange={(event) => setBackupConfirm(event.target.value)}
@@ -821,7 +838,7 @@ function SettingsScreen({ health, gateway, onNotificationsChanged }: { health: D
             />
           </label>
           <div className="setting-action-row">
-            <span className="settings-footnote">Salvo no diretório isolado de backups do aplicativo com permissão restrita (0600 em Unix).</span>
+            <span className="settings-footnote">Salvo no diretório isolado de backups (0600 em Unix). Intervalo mínimo de 60s; apenas os 10 mais recentes são mantidos.</span>
             <button className="primary-cta" disabled={creatingBackup} type="submit">
               <HardDrive size={15} /> {creatingBackup ? "Exportando…" : "Criar backup criptografado"}
             </button>

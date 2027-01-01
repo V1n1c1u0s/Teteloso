@@ -4,6 +4,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
+    time::{Duration, Instant},
 };
 
 use jiff::Timestamp;
@@ -20,6 +21,8 @@ use crate::{
     },
 };
 
+const TEST_NOTIFICATION_COOLDOWN: Duration = Duration::from_secs(5);
+
 #[derive(Clone)]
 pub struct AppState {
     connection: Arc<Mutex<Connection>>,
@@ -27,6 +30,7 @@ pub struct AppState {
     backups_dir: PathBuf,
     test_now: Option<Timestamp>,
     allow_exit: Arc<AtomicBool>,
+    last_test_notification: Arc<Mutex<Option<Instant>>>,
 }
 
 impl AppState {
@@ -37,6 +41,7 @@ impl AppState {
             backups_dir,
             test_now: None,
             allow_exit: Arc::new(AtomicBool::new(false)),
+            last_test_notification: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -51,6 +56,7 @@ impl AppState {
             backups_dir,
             test_now: Some(test_now),
             allow_exit: Arc::new(AtomicBool::new(false)),
+            last_test_notification: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -92,5 +98,15 @@ impl AppState {
 
     pub fn is_exit_requested(&self) -> bool {
         self.allow_exit.load(Ordering::SeqCst)
+    }
+
+    pub fn try_acquire_test_notification_slot(&self) -> bool {
+        let now = Instant::now();
+        let mut last = self.last_test_notification.lock();
+        if last.is_some_and(|previous| now.duration_since(previous) < TEST_NOTIFICATION_COOLDOWN) {
+            return false;
+        }
+        *last = Some(now);
+        true
     }
 }

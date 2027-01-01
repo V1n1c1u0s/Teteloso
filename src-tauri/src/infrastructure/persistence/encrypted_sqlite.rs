@@ -119,6 +119,13 @@ impl EncryptedDatabase {
             });
         }
 
+        if version == LATEST_SCHEMA_VERSION {
+            if let Some(db_path) = on_disk_path {
+                cleanup_stale_pre_migration_snapshots(connection, db_path);
+            }
+            return Ok(());
+        }
+
         if let Some(db_path) =
             on_disk_path.filter(|_| version > 0 && version < LATEST_SCHEMA_VERSION)
         {
@@ -291,6 +298,67 @@ pub(crate) fn pre_migration_snapshot_path(db_path: &Path, target_version: i64) -
         .parent()
         .map(|parent| parent.join(&file_name))
         .unwrap_or_else(|| PathBuf::from(file_name))
+}
+
+/// Removes stale `<stem>.pre-v<N>.sqlite3.bak` pre-migration snapshots on a subsequent healthy
+/// open after confirming `PRAGMA quick_check == "ok"`. Never follows symlinks and never deletes
+/// the snapshot created during an in-progress upgrade open.
+fn cleanup_stale_pre_migration_snapshots(connection: &Connection, db_path: &Path) {
+    let integrity_ok = connection
+        .query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0))
+        .is_ok_and(|result| result == "ok");
+    if !integrity_ok {
+        return;
+    }
+
+    let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) else {
+        return;
+    };
+    let stem = db_path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .filter(|value| !value.is_empty())
+        .unwrap_or("teteloso");
+    let prefix = format!("{stem}.pre-v");
+    let suffix = ".sqlite3.bak";
+
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        let Some(version_part) = name
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+        else {
+            continue;
+        };
+        let Ok(target_version) = version_part.parse::<i64>() else {
+            continue;
+        };
+        if target_version <= 0 || target_version > LATEST_SCHEMA_VERSION {
+            continue;
+        }
+        let path = entry.path();
+        if fs::symlink_metadata(&path)
+            .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_file())
+        {
+            let _ = fs::remove_file(&path);
+            for sidecar_suffix in ["-journal", "-wal", "-shm"] {
+                let mut sidecar = path.as_os_str().to_os_string();
+                sidecar.push(sidecar_suffix);
+                let sidecar_path = Path::new(&sidecar);
+                if fs::symlink_metadata(sidecar_path)
+                    .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_file())
+                {
+                    let _ = fs::remove_file(sidecar_path);
+                }
+            }
+        }
+    }
 }
 
 /// Exports the currently open encrypted SQLCipher database into a new encrypted SQLCipher file
@@ -916,5 +984,54 @@ mod tests {
         );
         assert!(dest_err.is_err());
         assert!(!dangling_tmp_target.exists());
+    }
+
+    #[test]
+    fn cleans_up_pre_migration_snapshot_on_subsequent_healthy_open() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("cleanup-v4.sqlite3");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .pragma_update(None, "key", "snapshot-cleanup-key")
+                .unwrap();
+            connection.execute_batch(super::INITIAL_SCHEMA).unwrap();
+            connection
+                .execute_batch(super::REFERENCE_DATA_SCHEMA)
+                .unwrap();
+            connection
+                .execute_batch(super::NOTIFICATION_CATEGORY_SCHEMA)
+                .unwrap();
+            connection
+                .execute_batch(super::DELIVERED_REMINDERS_SCHEMA)
+                .unwrap();
+            connection.pragma_update(None, "user_version", 4).unwrap();
+        }
+
+        // Upgrade open creates the snapshot and leaves it intact for rollback safety.
+        let upgraded = EncryptedDatabase::open(&path, "snapshot-cleanup-key").unwrap();
+        let snapshot = pre_migration_snapshot_path(&path, LATEST_SCHEMA_VERSION);
+        assert!(snapshot.is_file());
+        drop(upgraded);
+
+        #[cfg(unix)]
+        let symlink_target = {
+            let target = directory.path().join("keep-me.sqlite3");
+            std::fs::write(&target, b"preserve").unwrap();
+            let linked_snapshot = pre_migration_snapshot_path(&path, LATEST_SCHEMA_VERSION - 1);
+            std::os::unix::fs::symlink(&target, &linked_snapshot).unwrap();
+            target
+        };
+
+        // Subsequent healthy open verifies `PRAGMA quick_check` and removes stale regular snapshots.
+        let reopened = EncryptedDatabase::open(&path, "snapshot-cleanup-key").unwrap();
+        assert!(!snapshot.exists());
+        drop(reopened);
+
+        #[cfg(unix)]
+        {
+            assert!(symlink_target.is_file());
+            assert_eq!(std::fs::read(&symlink_target).unwrap(), b"preserve");
+        }
     }
 }

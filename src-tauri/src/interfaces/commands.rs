@@ -441,6 +441,9 @@ pub async fn send_test_notification<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
 ) -> Result<(), CommandErrorDto> {
+    if !state.try_acquire_test_notification_slot() {
+        return Err(CommandErrorDto::notification_rate_limited());
+    }
     let cloned = state.inner().clone();
     let (title, message) = run_db(move || {
         let now = cloned.now();

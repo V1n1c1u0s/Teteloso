@@ -188,8 +188,21 @@ impl CommandErrorDto {
             },
             DomainError::InvalidBackupPassphrase => Self {
                 code: "INVALID_BACKUP_PASSPHRASE",
-                message: "A frase-chave de recuperação deve ter pelo menos 12 caracteres.".into(),
+                message: "A frase-chave de recuperação deve ter pelo menos 12 caracteres (máx. 128), sem espaços nas pontas, com ao menos 6 caracteres diferentes e 2 tipos (letras, números ou símbolos) ou 4 palavras.".into(),
             },
+            DomainError::BackupRateLimited { retry_after_seconds } => Self {
+                code: "BACKUP_RATE_LIMITED",
+                message: format!(
+                    "Aguarde {retry_after_seconds}s antes de criar outro backup criptografado."
+                ),
+            },
+        }
+    }
+
+    pub fn notification_rate_limited() -> Self {
+        Self {
+            code: "NOTIFICATION_RATE_LIMITED",
+            message: "Aguarde alguns segundos antes de enviar outra notificação de teste.".into(),
         }
     }
 

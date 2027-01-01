@@ -14,6 +14,10 @@ import type {
   TaskStatus,
   UpdateTaskInput,
 } from "@/domain/dashboard-dto";
+import {
+  BACKUP_PASSPHRASE_ERROR_MESSAGE,
+  isValidBackupPassphrase,
+} from "@/domain/backup-passphrase";
 import { formatCompactTaskDue, formatLocalIsoDateTime, parseAppDateTime } from "@/domain/date-time";
 import type { DashboardGateway } from "@/application/ports/dashboard-gateway";
 import { dashboardSeed } from "@/infrastructure/dashboard-seed";
@@ -24,6 +28,8 @@ export class InMemoryDashboardGateway implements DashboardGateway {
   private minimizeToTray = true;
   private deliveredReminders = new Set<string>();
   private backups: BackupRecordDto[] = [];
+  private lastBackupAtMs: number | null = null;
+  private lastTestNotificationAtMs: number | null = null;
 
   async getDashboard(): Promise<DashboardDto> {
     return structuredClone(this.snapshot);
@@ -268,6 +274,11 @@ export class InMemoryDashboardGateway implements DashboardGateway {
   }
 
   async sendTestNotification(): Promise<void> {
+    const nowMs = Date.now();
+    if (this.lastTestNotificationAtMs !== null && nowMs - this.lastTestNotificationAtMs < 5_000) {
+      throw new Error("Aguarde alguns segundos antes de enviar outra notificação de teste.");
+    }
+    this.lastTestNotificationAtMs = nowMs;
     this.snapshot = {
       ...this.snapshot,
       notifications: [{
@@ -314,12 +325,22 @@ export class InMemoryDashboardGateway implements DashboardGateway {
   }
 
   async createEncryptedBackup(passphrase: string): Promise<BackupRecordDto> {
-    if (passphrase.trim().length < 12) {
-      throw new Error("A frase-chave de recuperação deve ter pelo menos 12 caracteres.");
+    if (!isValidBackupPassphrase(passphrase)) {
+      throw new Error(BACKUP_PASSPHRASE_ERROR_MESSAGE);
     }
-    const now = new Date();
+    const nowMs = Date.now();
+    if (this.lastBackupAtMs !== null) {
+      const elapsedSeconds = Math.floor((nowMs - this.lastBackupAtMs) / 1000);
+      if (elapsedSeconds < 60) {
+        throw new Error(
+          `Aguarde ${60 - elapsedSeconds}s antes de criar outro backup criptografado.`,
+        );
+      }
+    }
+    this.lastBackupAtMs = nowMs;
+    const now = new Date(nowMs);
     const stamp = formatLocalIsoDateTime(now).replace(/\D/g, "").slice(0, 14);
-    const id = globalThis.crypto?.randomUUID?.() ?? `backup-${Date.now()}`;
+    const id = globalThis.crypto?.randomUUID?.() ?? `backup-${nowMs}`;
     const timeLabel = `Hoje ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     const record: BackupRecordDto = {
       id,
