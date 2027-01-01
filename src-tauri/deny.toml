@@ -11,6 +11,10 @@ version = 2
 ignore = []
 
 [bans]
+# Tracked debt: collapse duplicate transitive `zbus` (`5.19.x` via tauri-plugin-notification,
+# tauri-plugin-opener, and keyring/secret-service vs. `6.12.x` via notify-rust) into a single
+# modern stable version once upstream crates migrate to `zbus 6` (check with
+# `cargo tree --manifest-path src-tauri/Cargo.toml -i zbus`).
 multiple-versions = "warn"
 wildcards = "deny"
 
