@@ -154,11 +154,18 @@ fn encode_hex_key(bytes: &[u8; 32]) -> Zeroizing<String> {
     encoded
 }
 
+fn is_valid_stored_key(key: &str) -> bool {
+    key.len() == 64
+        && key
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 fn get_or_create_key_with(
     store: &impl CredentialStore,
 ) -> Result<Zeroizing<String>, KeyStoreError> {
     if let Some(key) = store.get()? {
-        if key.trim().is_empty() {
+        if !is_valid_stored_key(key.as_str()) {
             return Err(KeyStoreError::InvalidStoredKey);
         }
         return Ok(key);
@@ -173,7 +180,7 @@ fn get_or_create_key_with(
 
 fn get_existing_key_with(store: &impl CredentialStore) -> Result<Zeroizing<String>, KeyStoreError> {
     let key = store.get()?.ok_or(KeyStoreError::Missing)?;
-    if key.trim().is_empty() {
+    if !is_valid_stored_key(key.as_str()) {
         return Err(KeyStoreError::InvalidStoredKey);
     }
     Ok(key)
@@ -252,14 +259,26 @@ mod tests {
             Err(KeyStoreError::Unavailable)
         );
 
-        let invalid = FakeCredentialStore {
-            value: Mutex::new(Some(Zeroizing::new("  ".into()))),
-            ..Default::default()
-        };
-        assert_eq!(
-            get_or_create_key_with(&invalid),
-            Err(KeyStoreError::InvalidStoredKey)
-        );
+        for malformed in [
+            "  ".to_owned(),
+            "deadbeef".to_owned(),
+            "A".repeat(64),
+            "g".repeat(64),
+            "a".repeat(65),
+        ] {
+            let invalid = FakeCredentialStore {
+                value: Mutex::new(Some(Zeroizing::new(malformed))),
+                ..Default::default()
+            };
+            assert_eq!(
+                get_or_create_key_with(&invalid),
+                Err(KeyStoreError::InvalidStoredKey)
+            );
+            assert_eq!(
+                get_existing_key_with(&invalid),
+                Err(KeyStoreError::InvalidStoredKey)
+            );
+        }
 
         let cannot_persist = FakeCredentialStore {
             fail_writes: true,
