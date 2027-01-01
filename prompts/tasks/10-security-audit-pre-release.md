@@ -12,11 +12,8 @@ Perform a full-coverage, evidence-based security audit of **teteloso** (Tauri v2
 - `prompts/system/teteloso-architect.md`
 - `PICKUP.md`
 - `DEPENDENCIES.md`
-- `macos-signing-and-notarization-notes.md`
-- `PLANNING/adr/0004-debug-and-release-storage-isolation.md`
-- `PLANNING/adr/0008-webview-security-ipc-capabilities-and-key-hygiene.md`
-- `PLANNING/adr/0009-security-threat-model-and-key-recovery.md`
-- `PLANNING/adr/0010-async-db-utc-jiff-and-single-source-assets.md`
+- `PLANNING/RELEASE.md` *(and local untracked `macos-signing-and-notarization-notes.md` if present)*
+- `PLANNING/adr/README.md` and ADRs `0004`, `0008`, `0009`, `0010`
 - `src-tauri/tauri.conf.json`, `src-tauri/capabilities/main.json`, `src-tauri/build.rs`, `src-tauri/Cargo.toml`, `src-tauri/deny.toml`
 - `src-tauri/src/` (all modules: `lib.rs`, `interfaces/`, `application/`, `domain/`, `infrastructure/`)
 - `src/` (`package.json`, `next.config.mjs`, `app/`, `domain/`, `application/`, `infrastructure/`, `presentation/`)

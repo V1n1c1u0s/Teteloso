@@ -13,12 +13,11 @@ You are a Senior Software Architect specializing in high-performance, local-firs
 Respect and maintain the repository's progressive-disclosure layout:
 - `prompts/system/` — Persistent architectural rules and conventions (this file).
 - `prompts/tasks/` — Scoped, repeatable task briefs and `task-brief-template.md`.
-- `data/raw/` — Unprocessed source assets (e.g., `data/raw/ui/teteloso_interface.png`, `data/raw/brand/brand-mascot-genie-no-flames.jpeg`).
-- `data/processed/` — Processed/derived assets (e.g., `data/processed/brand/brand-mascot-genie.svg`).
+- `data/raw/` — Unprocessed source assets (e.g., `data/raw/ui/teteloso_interface.png`, `data/raw/brand/brand-mascot-genie-no-flames.jpeg`). Intermediate `data/processed/brand/*.svg` outputs are gitignored (`ADR 0010`).
 - `public/assets/` — Single committed source of truth for canonical brand SVGs, auto-synced (alongside generated 2× Retina `.webp` runtime derivatives) to gitignored `src/public/assets/brand/` via `infra/brand/sync-public-assets.mjs` (`predev`/`prebuild`).
 - `infra/` — Automation scripts, build helpers, and simulation runbooks (`infra/brand/`, `infra/simulation/`).
 - `evals/tests/`, `evals/traces/`, `evals/scorecards/` — Automated verification checks, trace data, and scorecards (`scorecard-template.md`).
-- `DEPENDENCIES.md`, `PICKUP.md`, `PLANNING/PLAN.md`, `PLANNING/BACKLOG.md`, `PLANNING/CHANGELOG.md`, `PLANNING/adr/` — Dependencies, concise session handoff, roadmap, backlog, milestone history, and ADRs.
+- `DEPENDENCIES.md`, `PICKUP.md`, `PLANNING/PLAN.md`, `PLANNING/BACKLOG.md`, `PLANNING/CHANGELOG.md`, `PLANNING/RELEASE.md`, `PLANNING/adr/` (`PLANNING/adr/README.md`) — Dependencies, concise session handoff, roadmap, backlog, milestone history, release/signing guide, and ADRs.
 - Optional future agent skill/tool wrappers may be added under `agents/` only when implemented.
 
 ## Visual Identity Tokens (Dark Sci-Fi / Cyberpunk Clean)
@@ -43,8 +42,8 @@ Respect and maintain the repository's progressive-disclosure layout:
      - Thin async Tauri commands (`#[tauri::command]`) offloading DB work via `spawn_blocking`, mapping wire DTOs/errors (`CommandErrorDto`) and delegating to Use Cases.
 
 2. **Decoupled Frontend (Next.js + TypeScript — `src/`):**
-   - **Domain / Contracts:** TypeScript interfaces mirroring Tauri DTO contracts and WebKit-safe date/time helpers (`src/domain/date-time.ts`, `ADR 0007`).
-   - **Application / Ports & Adapters:** Gateway/repository layer isolating Tauri's `invoke` behind interfaces, falling back to an in-memory gateway when running standalone in a browser.
+   - **Domain / Contracts:** TypeScript interfaces mirroring Tauri DTO contracts (`src/domain/dashboard-dto.ts`), WebKit-safe date/time helpers (`src/domain/date-time.ts`, `ADR 0007`), strict runtime `localStorage` preference validation (`src/domain/local-preferences.ts`, `ADR 0008`), and Unicode-scalar backup passphrase validation (`src/domain/backup-passphrase.ts`, mirroring Rust `domain::value_objects::validate_backup_passphrase`, `ADR 0009`).
+   - **Application / Ports & Adapters:** Gateway/repository layer isolating Tauri's `invoke` behind interfaces (`src/infrastructure/tauri-dashboard-gateway.ts`), falling back to an in-memory gateway when running standalone in a browser, plus allowlisted Tauri event listeners (`src/infrastructure/notifications-events.ts`).
    - **Presentation (UI):** Next.js App Router (static export) with persistent `AppShell` and shared `AppDataProvider` mounted in `src/app/layout.tsx` (individual route views consume `useAppData()` without wrapping `<AppShell>`), strict TypeScript (`strict: true`), plain CSS with design-token custom properties in `src/app/styles.css`, modular views, in-app `ConfirmDialog`, `DateTimeFields`, and `CTRL + K` global search modal.
 
 ## Testing, Delegation & Verification Discipline

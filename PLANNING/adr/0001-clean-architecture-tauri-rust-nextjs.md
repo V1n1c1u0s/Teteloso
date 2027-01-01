@@ -19,5 +19,5 @@ Structure the application around **Clean Architecture** across Rust (`src-tauri/
 
 ## Risks / Trade-offs
 - Additional DTO and gateway boilerplate increases change touchpoints when contracts evolve.
-- Until Task 08 completes, domain structs still derive `serde` and `AppState.connection` remains `pub`, requiring discipline to avoid leaking transport or SQLite concerns into `domain/`.
-- Automatic browser fallback to `InMemoryDashboardGateway` eases UI testing but risks silent unpersisted sessions if Tauri runtime detection ever fails (mitigation tracked in Task 08).
+- *(Resolved in `ADR 0010` / Task 08)* Domain structs originally derived `serde` and `AppState.connection` was `pub`; both were later encapsulated and decoupled so `domain/` and `application/` have zero `serde` dependencies.
+- *(Mitigated in `ADR 0010` / Task 08)* Automatic browser fallback to `InMemoryDashboardGateway` eases UI testing and now displays an explicit non-blocking `Modo demonstração` banner in `AppShell` whenever running outside Tauri.

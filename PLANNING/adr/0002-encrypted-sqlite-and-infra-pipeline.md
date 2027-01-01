@@ -16,6 +16,6 @@ Personal productivity data and system telemetry stored locally on disk must rema
 - Scripts have a predictable home in `infra/`, while validation tests live in `evals/tests/` with results in `evals/scorecards/`.
 
 ## Risks / Trade-offs
-- Vendoring SQLCipher and OpenSSL via `rusqlite` increases native compile times and requires ongoing advisory monitoring (CI / `cargo-deny` / Dependabot).
-- Loss of the OS keyring entry makes the encrypted database permanently unrecoverable until an explicit encrypted backup/recovery flow is delivered (Task 07).
-- Mirroring processed brand assets into both `public/assets/` and `src/public/assets/` introduces asset-duplication drift risk until consolidated into a single build-synced source (Task 08).
+- Vendoring SQLCipher and OpenSSL via `rusqlite` increases native compile times and requires ongoing advisory monitoring (enforced via `.github/workflows/ci.yml`, `src-tauri/deny.toml`, and `.github/dependabot.yml`).
+- *(Mitigated in `ADR 0009` / Task 07 & PR #38)* Loss of the OS keyring entry still makes the primary DB unrecoverable without a backup, so passphrase-protected `sqlcipher_export` backups and CLI recovery procedures were added.
+- *(Resolved in `ADR 0010` / Task 08 & PR #35)* Asset duplication drift was eliminated by making `public/assets/brand/` the single committed SVG source, gitignoring `data/processed/brand/*.svg` and `src/public/assets/brand/`, and auto-syncing SVGs + 2× WebP derivatives via `infra/brand/sync-public-assets.mjs`.

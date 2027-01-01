@@ -1,0 +1,16 @@
+# Architecture Decision Records — Index
+
+Read only the ADRs relevant to the active task (`AGENTS.md`). Historical ADRs preserve their original context and cross-reference later amendments or superseding decisions below.
+
+| ADR | Title | Status | Key Areas / Source Paths |
+| --- | --- | --- | --- |
+| [0001](0001-clean-architecture-tauri-rust-nextjs.md) | Clean Architecture with Rust (Tauri) and Next.js | Accepted *(risks resolved in ADR 0010)* | `src-tauri/src/{domain,application,infrastructure,interfaces}/`, `src/{domain,application,infrastructure,presentation}/` |
+| [0002](0002-encrypted-sqlite-and-infra-pipeline.md) | Encrypted SQLite Storage and `infra/` Automation Layout | Accepted *(amended by ADRs 0009, 0010)* | `src-tauri/src/infrastructure/persistence/`, `infra/`, `evals/` |
+| [0003](0003-inkscape-cli-vectorization-and-github-flow.md) | Inkscape CLI Vectorization and GitHub Flow + Conventional Commits | Accepted *(CI & single-source assets amended by ADR 0010)* | `infra/brand/`, `public/assets/brand/`, `.github/workflows/ci.yml` |
+| [0004](0004-debug-and-release-storage-isolation.md) | Debug and Release Storage and Keyring Isolation | Accepted | `src-tauri/src/lib.rs`, `src-tauri/src/infrastructure/security/database_key.rs` |
+| [0005](0005-native-macos-notifications-and-ad-hoc-bundle-signing.md) | Native macOS Notifications (`UNUserNotificationCenter`) and Ad-Hoc Bundle Signing | Accepted *(release signing posture in ADR 0009 & `PLANNING/RELEASE.md`)* | `src-tauri/src/infrastructure/notifications/native_notifier.rs`, `src-tauri/tauri.conf.json`, `src-tauri/.cargo/config.toml` |
+| [0006](0006-macos-menu-bar-background-lifecycle-and-transparent-dock-icon.md) | macOS Menu Bar Background Lifecycle, `Cmd+Q` Dock Hiding, and Transparent Dock Icon | Accepted *(amended 2026-12-31 for `NSDockTile` & `class_addMethod` logging)* | `src-tauri/src/lib.rs`, `infra/brand/build-app-icons.mjs` |
+| [0007](0007-webkit-safe-local-datetime-and-in-app-confirmations.md) | WebKit-Safe Local Date/Time Controls and In-App Confirmation Dialogs | Accepted *(UTC persistence resolved in ADR 0010)* | `src/presentation/components/{confirm-dialog,date-time-fields}.tsx`, `src/domain/date-time.ts` |
+| [0008](0008-webview-security-ipc-capabilities-and-key-hygiene.md) | WebView Security Hardening, Least-Privilege IPC Capabilities, and Key/Error Hygiene | Accepted *(amended PR #37)* | `src-tauri/capabilities/main.json`, `src-tauri/build.rs`, `src-tauri/tauri.conf.json`, `src/domain/local-preferences.ts`, `src/infrastructure/notifications-events.ts` |
+| [0009](0009-security-threat-model-and-key-recovery.md) | Security Threat Model, Key Recovery, and Release-Signing Posture | Accepted *(amended PRs #37, #38)* | `src-tauri/src/infrastructure/persistence/{encrypted_sqlite,repositories}.rs`, `src-tauri/src/domain/value_objects.rs`, `src/domain/backup-passphrase.ts`, `PLANNING/RELEASE.md` |
+| [0010](0010-async-db-utc-jiff-and-single-source-assets.md) | Async Command Concurrency, UTC (`jiff`) Timestamps, Pure Domain Boundaries, and Single-Source Assets | Accepted *(amended PR #35 for 2× WebP)* | `src-tauri/src/interfaces/{commands,dto,state}.rs`, `src-tauri/src/domain/time.rs`, `infra/brand/{sync-public-assets,build-clean-lockup}.mjs` |
