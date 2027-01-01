@@ -525,17 +525,29 @@ impl SystemHealthProvider for SqliteSystemHealthProvider {
     }
 }
 
+pub const MAX_RETAINED_BACKUPS: usize = 10;
+
 #[derive(Clone)]
 pub struct SqliteBackupRepository {
     connection: Arc<Mutex<Connection>>,
     backups_dir: PathBuf,
+    max_retained_backups: usize,
 }
 
 impl SqliteBackupRepository {
     pub fn new(connection: Arc<Mutex<Connection>>, backups_dir: PathBuf) -> Self {
+        Self::with_max_retained(connection, backups_dir, MAX_RETAINED_BACKUPS)
+    }
+
+    pub fn with_max_retained(
+        connection: Arc<Mutex<Connection>>,
+        backups_dir: PathBuf,
+        max_retained_backups: usize,
+    ) -> Self {
         Self {
             connection,
             backups_dir,
+            max_retained_backups: max_retained_backups.max(1),
         }
     }
 }
@@ -580,6 +592,8 @@ impl BackupRepository for SqliteBackupRepository {
             )
             .map_err(repository_error)?;
 
+        prune_excess_backups(&connection, &self.backups_dir, self.max_retained_backups);
+
         Ok(BackupRecord {
             id: backup_id,
             completed_at: completed_at.to_owned(),
@@ -592,7 +606,7 @@ impl BackupRepository for SqliteBackupRepository {
         let connection = lock_connection(&self.connection)?;
         let mut statement = connection
             .prepare(
-                "SELECT id, completed_at, status, location FROM backups ORDER BY datetime(completed_at) DESC LIMIT 10",
+                "SELECT id, completed_at, status, location FROM backups ORDER BY datetime(completed_at) DESC, rowid DESC LIMIT 10",
             )
             .map_err(repository_error)?;
         let rows = statement
@@ -625,6 +639,61 @@ fn lock_connection(
     connection: &Arc<Mutex<Connection>>,
 ) -> Result<MutexGuard<'_, Connection>, ApplicationError> {
     Ok(connection.lock())
+}
+
+/// Removes backup files and database history rows beyond `max_retained`, keeping the most recent
+/// `max_retained` entries. Never follows symlinks and only touches safe basenames inside `backups_dir`.
+fn prune_excess_backups(
+    connection: &Connection,
+    backups_dir: &std::path::Path,
+    max_retained: usize,
+) {
+    let excess_rows: Vec<(String, Option<String>)> = match connection.prepare(
+        "SELECT id, location FROM backups ORDER BY datetime(completed_at) DESC, rowid DESC LIMIT -1 OFFSET ?1",
+    ) {
+        Ok(mut stmt) => stmt
+            .query_map(params![max_retained as i64], |row| Ok((row.get(0)?, row.get(1)?)))
+            .ok()
+            .map(|rows| rows.filter_map(Result::ok).collect())
+            .unwrap_or_default(),
+        Err(_) => return,
+    };
+
+    for (id, location) in excess_rows {
+        if let Some(file_name) = location
+            .as_deref()
+            .and_then(|loc| std::path::Path::new(loc).file_name())
+            .and_then(|name| name.to_str())
+            .filter(|name| {
+                name.starts_with("teteloso-backup-")
+                    && name.ends_with(".sqlite3")
+                    && !name.contains('/')
+                    && !name.contains('\\')
+            })
+        {
+            let candidate = backups_dir.join(file_name);
+            remove_regular_file_and_sidecars(&candidate);
+        }
+        let _ = connection.execute("DELETE FROM backups WHERE id = ?1", params![id]);
+    }
+}
+
+fn remove_regular_file_and_sidecars(path: &std::path::Path) {
+    if std::fs::symlink_metadata(path)
+        .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_file())
+    {
+        let _ = std::fs::remove_file(path);
+    }
+    for suffix in ["-journal", "-wal", "-shm"] {
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        let sidecar_path = std::path::Path::new(&sidecar);
+        if std::fs::symlink_metadata(sidecar_path)
+            .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_file())
+        {
+            let _ = std::fs::remove_file(sidecar_path);
+        }
+    }
 }
 
 fn repository_error(error: rusqlite::Error) -> ApplicationError {
@@ -1145,6 +1214,12 @@ mod tests {
             .connection()
             .query_row("PRAGMA integrity_check", [], |row| row.get(0))
             .unwrap();
+        let kdf_iter: i64 = restored
+            .connection()
+            .query_row("PRAGMA kdf_iter", [], |row| row.get::<_, String>(0))
+            .unwrap()
+            .parse()
+            .unwrap();
         let count: i64 = restored
             .connection()
             .query_row(
@@ -1154,6 +1229,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(integrity, "ok");
+        assert!(
+            kdf_iter >= 256_000,
+            "expected SQLCipher 4 KDF >= 256000, got {kdf_iter}"
+        );
         assert_eq!(count, 1);
 
         #[cfg(unix)]
@@ -1183,6 +1262,56 @@ mod tests {
             .unwrap();
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].file_name, record.file_name);
+    }
+
+    #[test]
+    fn enforces_backup_cooldown_and_prunes_oldest_backups_beyond_retention_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("teteloso.sqlite3");
+        let backups_dir = dir.path().join("backups");
+        let db = EncryptedDatabase::open(&db_path, "source-db-key").unwrap();
+        let shared = db.into_shared_connection();
+
+        let repo = SqliteBackupRepository::with_max_retained(shared, backups_dir.clone(), 2);
+        let use_case = crate::application::use_cases::CreateEncryptedBackup::new(repo.clone());
+        let t0 = crate::domain::time::parse_timestamp_utc("2026-12-31T10:00:00Z").unwrap();
+
+        let first = use_case
+            .execute_at("strong-recovery-passphrase-2026", t0)
+            .unwrap();
+
+        // Immediate retry within 60s must be rate-limited.
+        let t_soon = crate::domain::time::parse_timestamp_utc("2026-12-31T10:00:59Z").unwrap();
+        let rate_limited = use_case.execute_at("strong-recovery-passphrase-2026", t_soon);
+        assert!(matches!(
+            rate_limited,
+            Err(ApplicationError::Validation(
+                crate::domain::value_objects::DomainError::BackupRateLimited {
+                    retry_after_seconds: 1
+                }
+            ))
+        ));
+
+        // After 60s, second and third backups succeed; retention=2 prunes the oldest file + row.
+        let t1 = crate::domain::time::parse_timestamp_utc("2026-12-31T10:01:00Z").unwrap();
+        let second = use_case
+            .execute_at("strong-recovery-passphrase-2026", t1)
+            .unwrap();
+        let t2 = crate::domain::time::parse_timestamp_utc("2026-12-31T10:02:00Z").unwrap();
+        let third = use_case
+            .execute_at("strong-recovery-passphrase-2026", t2)
+            .unwrap();
+
+        assert!(!backups_dir.join(&first.file_name).exists());
+        assert!(backups_dir.join(&second.file_name).is_file());
+        assert!(backups_dir.join(&third.file_name).is_file());
+
+        let retained = crate::application::use_cases::ListBackups::new(repo)
+            .execute()
+            .unwrap();
+        assert_eq!(retained.len(), 2);
+        assert_eq!(retained[0].file_name, third.file_name);
+        assert_eq!(retained[1].file_name, second.file_name);
     }
 
     #[test]

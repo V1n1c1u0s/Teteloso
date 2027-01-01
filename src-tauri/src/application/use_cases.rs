@@ -11,7 +11,7 @@ use crate::domain::{
         format_local_hm, format_utc_rfc3339, local_date_from_utc, local_date_key, minutes_between,
         now_utc, parse_timestamp_utc, parse_ymd,
     },
-    value_objects::{DomainError, ProgressPercentage},
+    value_objects::{validate_backup_passphrase, DomainError, ProgressPercentage},
 };
 
 use super::ports::{
@@ -19,6 +19,8 @@ use super::ports::{
     NotificationRepository, SystemHealth, SystemHealthProvider, TaskCreationRepository,
     TaskHistoryEntry, TaskRepository,
 };
+
+pub const BACKUP_COOLDOWN_SECONDS: i64 = 60;
 
 pub struct CreateEncryptedBackup<B> {
     backups: B,
@@ -34,11 +36,26 @@ impl<B: BackupRepository> CreateEncryptedBackup<B> {
         passphrase: &str,
         now: Timestamp,
     ) -> Result<BackupRecord, ApplicationError> {
-        if passphrase.trim().chars().count() < 12 {
-            return Err(ApplicationError::Validation(
-                DomainError::InvalidBackupPassphrase,
-            ));
+        validate_backup_passphrase(passphrase)?;
+
+        if let Some(last_completed) = self
+            .backups
+            .list_backups()?
+            .into_iter()
+            .filter(|record| record.status == "completed")
+            .filter_map(|record| parse_timestamp_utc(&record.completed_at))
+            .max()
+        {
+            let elapsed = now.as_second() - last_completed.as_second();
+            if (0..BACKUP_COOLDOWN_SECONDS).contains(&elapsed) {
+                return Err(ApplicationError::Validation(
+                    DomainError::BackupRateLimited {
+                        retry_after_seconds: (BACKUP_COOLDOWN_SECONDS - elapsed) as u64,
+                    },
+                ));
+            }
         }
+
         let completed_at = format_utc_rfc3339(now);
         self.backups
             .create_encrypted_backup(passphrase, &completed_at)
