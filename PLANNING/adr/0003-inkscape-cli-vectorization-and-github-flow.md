@@ -15,5 +15,5 @@ The flame-free cyclops genie mascot needs a clean, transparent `.svg` asset for 
 - Commit history stays clear and filterable across AI setup, docs, assets, tests, and application code.
 
 ## Risks / Trade-offs
-- Because Inkscape CLI lacked usable multi-color path tracing in the local environment, the generated `.svg` files embed transparent RGBA PNG artwork rather than editable vector paths (larger file sizes and fixed raster resolution).
-- GitHub Flow without automated CI/PR checks relies on manual discipline to keep `main` green until CI workflows enforce fmt, lint, tests, and audits.
+- Because Inkscape CLI lacked usable multi-color path tracing in the local environment, the generated `.svg` files embed transparent RGBA PNG artwork rather than editable vector paths *(partially mitigated in `ADR 0010` / PR #35 by generating lightweight 2× Retina `.webp` runtime derivatives in `infra/brand/sync-public-assets.mjs` and gitignoring intermediate `data/processed/brand/*.svg` outputs)*.
+- *(Resolved in PRs #12, #29, #37)* Automated CI enforcement is now active in `.github/workflows/ci.yml` covering Rust `fmt`/`clippy`/`test`, `cargo-deny` (`advisories`, `bans`, `sources`), Biome lint, TypeScript `typecheck`/`test`/`build`, `npm audit`, and brand SVG evals.

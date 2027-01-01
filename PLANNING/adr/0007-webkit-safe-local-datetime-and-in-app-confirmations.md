@@ -16,4 +16,5 @@ Running the Next.js frontend inside Tauri's macOS WKWebView exposed two native b
 
 ## Risks / Trade-offs
 - Maintaining a custom `DateTimeFields` wrapper and `ConfirmDialog` adds UI surface area (focus management, keyboard dismissal, and input synchronization) compared to native browser primitives.
-- Persisted timestamps remain local naive strings without timezone offsets until the Task 08 UTC migration is completed, which can skew overdue checks if the host timezone changes.
+- *(Resolved in `ADR 0010` / Task 08)* Persisted timestamps were subsequently migrated from local naive strings to UTC RFC 3339 (`v6`, `jiff`) while preserving local date/time editing in `DateTimeFields`.
+
