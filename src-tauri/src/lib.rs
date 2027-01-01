@@ -13,7 +13,8 @@ use std::{
 use application::ports::PreferenceRepository;
 use domain::time::{now_utc, parse_timestamp_utc};
 use infrastructure::{
-    persistence::encrypted_sqlite::EncryptedDatabase, security::database_key::DatabaseKeyProvider,
+    persistence::encrypted_sqlite::{ensure_private_directory, EncryptedDatabase},
+    security::database_key::DatabaseKeyProvider,
 };
 use interfaces::state::AppState;
 use jiff::Timestamp;
@@ -63,7 +64,10 @@ pub fn run() {
                 debug_database_path(&app_data_dir)?
             };
             #[cfg(not(debug_assertions))]
-            let database_path = app_data_dir.join("teteloso.sqlite3");
+            let database_path = {
+                ensure_private_directory(&app_data_dir)?;
+                app_data_dir.join("teteloso.sqlite3")
+            };
 
             #[cfg(debug_assertions)]
             let key_result = if let Some(profile) = requested_profile.as_deref() {
@@ -338,7 +342,12 @@ fn install_macos_terminate_guard<F: Fn() -> bool + Send + Sync + 'static>(should
                         Imp,
                     >(application_should_terminate);
                     let types = c"Q@:@".as_ptr();
-                    let _ = class_addMethod(cls, sel!(applicationShouldTerminate:), imp, types);
+                    let added = class_addMethod(cls, sel!(applicationShouldTerminate:), imp, types);
+                    if !added.as_bool() {
+                        eprintln!(
+                            "macOS terminate guard could not be installed: delegate already implements applicationShouldTerminate:"
+                        );
+                    }
                 }
             }
         }
@@ -443,10 +452,18 @@ fn navigation_guard_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R>
 }
 
 pub(crate) fn is_allowed_navigation_url(url: &tauri::Url, allow_dev_origin: bool) -> bool {
+    is_allowed_navigation_url_for_platform(url, allow_dev_origin, cfg!(windows))
+}
+
+fn is_allowed_navigation_url_for_platform(
+    url: &tauri::Url,
+    allow_dev_origin: bool,
+    is_windows: bool,
+) -> bool {
     match url.scheme() {
-        "tauri" => url.host_str() == Some("localhost"),
+        "tauri" => !is_windows && url.host_str() == Some("localhost") && url.port().is_none(),
         "http" | "https" => {
-            if url.host_str() == Some("tauri.localhost") {
+            if is_windows && url.host_str() == Some("tauri.localhost") && url.port().is_none() {
                 return true;
             }
             if allow_dev_origin && url.scheme() == "http" {
@@ -470,16 +487,11 @@ fn read_test_clock() -> Result<Timestamp, std::io::Error> {
 
 #[cfg(debug_assertions)]
 fn debug_database_path(app_data_dir: &Path) -> Result<PathBuf, std::io::Error> {
-    fs::create_dir_all(app_data_dir)?;
+    ensure_private_directory(app_data_dir)?;
     let canonical_app_data = fs::canonicalize(app_data_dir)?;
     let production_database = canonical_app_data.join("teteloso.sqlite3");
     let dev_dir = canonical_app_data.join("dev");
-    if dev_dir.exists() && fs::symlink_metadata(&dev_dir)?.file_type().is_symlink() {
-        return Err(std::io::Error::other(
-            "debug database directory cannot be a symlink",
-        ));
-    }
-    fs::create_dir_all(&dev_dir)?;
+    ensure_private_directory(&dev_dir)?;
     let canonical_dev = fs::canonicalize(&dev_dir)?;
     if !canonical_dev.starts_with(&canonical_app_data) || canonical_dev == canonical_app_data {
         return Err(std::io::Error::other(
@@ -562,18 +574,83 @@ fn test_profile_database_path(
 
 #[cfg(test)]
 mod navigation_guard_tests {
-    use super::is_allowed_navigation_url;
+    use super::{is_allowed_navigation_url, is_allowed_navigation_url_for_platform};
 
     #[test]
-    fn allows_bundled_tauri_origins_in_debug_and_release() {
-        let bundled_macos = tauri::Url::parse("tauri://localhost/tarefas").unwrap();
-        let bundled_windows = tauri::Url::parse("http://tauri.localhost/agenda").unwrap();
-        let bundled_https = tauri::Url::parse("https://tauri.localhost/configuracoes").unwrap();
+    fn allows_only_platform_bundled_tauri_origins_on_default_ports() {
+        let bundled_unix = tauri::Url::parse("tauri://localhost/tarefas").unwrap();
+        let bundled_unix_port = tauri::Url::parse("tauri://localhost:3000/tarefas").unwrap();
+        let bundled_windows_http = tauri::Url::parse("http://tauri.localhost/agenda").unwrap();
+        let bundled_windows_https =
+            tauri::Url::parse("https://tauri.localhost/configuracoes").unwrap();
+        let tauri_localhost_custom_http =
+            tauri::Url::parse("http://tauri.localhost:8080/phish").unwrap();
+        let tauri_localhost_custom_https =
+            tauri::Url::parse("https://tauri.localhost:4443/phish").unwrap();
 
-        for url in [&bundled_macos, &bundled_windows, &bundled_https] {
-            assert!(is_allowed_navigation_url(url, false));
-            assert!(is_allowed_navigation_url(url, true));
-        }
+        // Unix / macOS: only `tauri://localhost` without a port
+        assert!(is_allowed_navigation_url_for_platform(
+            &bundled_unix,
+            false,
+            false
+        ));
+        assert!(is_allowed_navigation_url_for_platform(
+            &bundled_unix,
+            true,
+            false
+        ));
+        assert!(!is_allowed_navigation_url_for_platform(
+            &bundled_unix_port,
+            true,
+            false
+        ));
+        assert!(!is_allowed_navigation_url_for_platform(
+            &bundled_windows_http,
+            true,
+            false
+        ));
+        assert!(!is_allowed_navigation_url_for_platform(
+            &bundled_windows_https,
+            true,
+            false
+        ));
+        assert!(!is_allowed_navigation_url_for_platform(
+            &tauri_localhost_custom_http,
+            true,
+            false
+        ));
+        assert!(!is_allowed_navigation_url_for_platform(
+            &tauri_localhost_custom_https,
+            true,
+            false
+        ));
+
+        // Windows: only `http(s)://tauri.localhost` on default port
+        assert!(is_allowed_navigation_url_for_platform(
+            &bundled_windows_http,
+            false,
+            true
+        ));
+        assert!(is_allowed_navigation_url_for_platform(
+            &bundled_windows_https,
+            false,
+            true
+        ));
+        assert!(!is_allowed_navigation_url_for_platform(
+            &bundled_unix,
+            true,
+            true
+        ));
+        assert!(!is_allowed_navigation_url_for_platform(
+            &tauri_localhost_custom_http,
+            true,
+            true
+        ));
+        assert!(!is_allowed_navigation_url_for_platform(
+            &tauri_localhost_custom_https,
+            true,
+            true
+        ));
     }
 
     #[test]
@@ -594,6 +671,8 @@ mod navigation_guard_tests {
         for raw in [
             "https://evil.example/phish",
             "https://github.com/V1n1c1u0s/Teteloso",
+            "http://tauri.localhost:8080/",
+            "https://tauri.localhost:4443/",
             "javascript:alert(1)",
             "file:///etc/passwd",
             "data:text/html,<script>alert(1)</script>",

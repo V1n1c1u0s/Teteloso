@@ -1,5 +1,6 @@
 use std::{
-    fs,
+    fs::{self, OpenOptions},
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -48,27 +49,33 @@ impl EncryptedDatabase {
 
         let path = path.as_ref();
         let is_in_memory = path == Path::new(":memory:");
-        let mut created_dirs = Vec::new();
+        let mut created_file = false;
         if !is_in_memory {
             if let Some(parent) = path
                 .parent()
                 .filter(|parent| !parent.as_os_str().is_empty())
             {
-                collect_missing_ancestors(parent, &mut created_dirs);
-                fs::create_dir_all(parent)?;
-                restrict_directory_permissions(&created_dirs)?;
+                create_private_dir_all(parent)?;
             }
+            created_file = prepare_database_file(path)?;
         }
 
-        let connection = Connection::open(path)?;
-        connection.pragma_update(None, "key", key)?;
-        connection.pragma_update(None, "foreign_keys", "ON")?;
-        Self::verify_encryption(&connection)?;
-        Self::migrate(&connection, (!is_in_memory).then_some(path), key)?;
-        if !is_in_memory {
-            restrict_database_file_permissions(path)?;
+        let open_result = (|| -> Result<Self, DatabaseError> {
+            let connection = Connection::open(path)?;
+            connection.pragma_update(None, "key", key)?;
+            connection.pragma_update(None, "foreign_keys", "ON")?;
+            Self::verify_encryption(&connection)?;
+            Self::migrate(&connection, (!is_in_memory).then_some(path), key)?;
+            if !is_in_memory {
+                restrict_database_file_permissions(path)?;
+            }
+            Ok(Self { connection })
+        })();
+
+        if open_result.is_err() && created_file {
+            let _ = fs::remove_file(path);
         }
-        Ok(Self { connection })
+        open_result
     }
 
     pub fn connection(&self) -> &Connection {
@@ -299,14 +306,20 @@ pub(crate) fn export_encrypted_sqlite_snapshot(
         return Err(DatabaseError::EmptyKey);
     }
 
-    let mut created_dirs = Vec::new();
     if let Some(parent) = destination
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
     {
-        collect_missing_ancestors(parent, &mut created_dirs);
-        fs::create_dir_all(parent)?;
-        restrict_directory_permissions(&created_dirs)?;
+        create_private_dir_all(parent)?;
+    }
+
+    match fs::symlink_metadata(destination) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(std::io::Error::other("backup destination cannot be a symlink").into());
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
 
     let temp_path = {
@@ -314,21 +327,37 @@ pub(crate) fn export_encrypted_sqlite_snapshot(
         os.push(".tmp");
         PathBuf::from(os)
     };
-    if temp_path.exists() {
-        let _ = fs::remove_file(&temp_path);
+    match fs::symlink_metadata(&temp_path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(std::io::Error::other("temporary backup path cannot be a symlink").into());
+        }
+        Ok(_) => {
+            fs::remove_file(&temp_path)?;
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
+    create_private_empty_file(&temp_path)?;
 
-    let temp_str = temp_path.to_str().ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "backup destination path is not valid UTF-8",
-        )
-    })?;
+    let temp_str = match temp_path.to_str() {
+        Some(value) => value,
+        None => {
+            let _ = fs::remove_file(&temp_path);
+            return Err(std::io::Error::new(
+                ErrorKind::InvalidInput,
+                "backup destination path is not valid UTF-8",
+            )
+            .into());
+        }
+    };
 
-    connection.execute(
+    if let Err(error) = connection.execute(
         "ATTACH DATABASE ?1 AS teteloso_export KEY ?2",
         params![temp_str, passphrase],
-    )?;
+    ) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(DatabaseError::Sqlite(error));
+    }
 
     let export_result = (|| -> Result<(), rusqlite::Error> {
         connection.query_row("SELECT sqlcipher_export('teteloso_export')", [], |_| Ok(()))?;
@@ -355,6 +384,82 @@ pub(crate) fn export_encrypted_sqlite_snapshot(
         return Err(DatabaseError::Io(error));
     }
     restrict_database_file_permissions(destination)?;
+    Ok(())
+}
+
+/// Ensures an app-owned directory exists, is not a symlink, and has `0o700` permissions on Unix.
+pub(crate) fn ensure_private_directory(dir: &Path) -> Result<(), std::io::Error> {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(std::io::Error::other(
+                    "private directory cannot be a symlink",
+                ));
+            }
+            if !meta.is_dir() {
+                return Err(std::io::Error::other(
+                    "expected a directory for private storage",
+                ));
+            }
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            create_private_dir_all(dir)?;
+        }
+        Err(error) => return Err(error),
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+fn create_private_dir_all(dir: &Path) -> Result<(), std::io::Error> {
+    let mut created_dirs = Vec::new();
+    collect_missing_ancestors(dir, &mut created_dirs);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(dir)?;
+    }
+    restrict_directory_permissions(&created_dirs)?;
+    Ok(())
+}
+
+fn prepare_database_file(path: &Path) -> Result<bool, std::io::Error> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(std::io::Error::other("database path cannot be a symlink"));
+            }
+            Ok(false)
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            create_private_empty_file(path)?;
+            Ok(true)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn create_private_empty_file(path: &Path) -> Result<(), std::io::Error> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?;
     Ok(())
 }
 
@@ -745,5 +850,71 @@ mod tests {
         assert_eq!(dir_mode, 0o700);
         assert_eq!(file_mode, 0o600);
         assert_eq!(wal_mode, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensures_preexisting_app_directory_is_tightened_to_0700_and_rejects_symlinks() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let existing_dir = directory.path().join("app-data");
+        std::fs::create_dir(&existing_dir).unwrap();
+        std::fs::set_permissions(&existing_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        super::ensure_private_directory(&existing_dir).unwrap();
+        let mode = std::fs::metadata(&existing_dir)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700);
+
+        let symlink_dir = directory.path().join("linked-dir");
+        std::os::unix::fs::symlink(&existing_dir, &symlink_dir).unwrap();
+        assert!(super::ensure_private_directory(&symlink_dir).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlink_on_database_and_dangling_tmp_symlink_on_backup_export() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("outside-target.sqlite3");
+        let db_symlink = directory.path().join("linked.sqlite3");
+        std::os::unix::fs::symlink(&target, &db_symlink).unwrap();
+
+        assert!(EncryptedDatabase::open(&db_symlink, "symlink-test-key").is_err());
+        assert!(!target.exists());
+
+        let real_db_path = directory.path().join("real.sqlite3");
+        let database = EncryptedDatabase::open(&real_db_path, "symlink-test-key").unwrap();
+        let destination = directory.path().join("backups/export.sqlite3");
+        std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+
+        let dangling_tmp_target = directory.path().join("hijacked.sqlite3");
+        let tmp_symlink = directory.path().join("backups/export.sqlite3.tmp");
+        std::os::unix::fs::symlink(&dangling_tmp_target, &tmp_symlink).unwrap();
+
+        let export_err = super::export_encrypted_sqlite_snapshot(
+            database.connection(),
+            &destination,
+            "recovery-passphrase-123",
+            LATEST_SCHEMA_VERSION,
+        );
+        assert!(export_err.is_err());
+        assert!(!dangling_tmp_target.exists());
+        assert!(!destination.exists());
+
+        std::fs::remove_file(&tmp_symlink).unwrap();
+        let dest_symlink = directory.path().join("backups/linked-dest.sqlite3");
+        std::os::unix::fs::symlink(&dangling_tmp_target, &dest_symlink).unwrap();
+        let dest_err = super::export_encrypted_sqlite_snapshot(
+            database.connection(),
+            &dest_symlink,
+            "recovery-passphrase-123",
+            LATEST_SCHEMA_VERSION,
+        );
+        assert!(dest_err.is_err());
+        assert!(!dangling_tmp_target.exists());
     }
 }

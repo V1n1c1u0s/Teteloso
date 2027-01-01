@@ -16,10 +16,10 @@
 - **Out-of-Scope Threats:**
   - Compromised same-UID local malware, root/administrator attackers, or physical access to an unlocked OS session capable of querying the OS keychain or inspecting live process memory.
 
-### 2. Platform Keyring Trade-Offs
-- **macOS (`apple-native`):** Uses Apple Keychain. Keychain item ACLs bind tightly to the binary's code-signing identity (`com.teteloso.desktop`). Local ad-hoc signing (`signingIdentity: "-"`, `ADR 0005`) changes `CDHash` on rebuild and is suitable only for local development.
-- **Windows (`windows-native`):** Uses Windows Credential Manager scoped to the current user profile (DPAPI-backed).
-- **Linux (`linux-native-sync-persistent` + `crypto-rust`):** Uses persistent Secret Service / kernel keyutils when available; under the same UID, process isolation is weaker than Apple Keychain ACLs and depends on the desktop keyring daemon configuration.
+### 2. Platform Keyring Trade-Offs (`keyring 4.x`, default `v1` feature)
+- **macOS (`apple-native-keyring-store/keychain`):** Uses Apple Keychain. Keychain item ACLs bind tightly to the binary's code-signing identity (`com.teteloso.desktop`). Local ad-hoc signing (`signingIdentity: "-"`, `ADR 0005`) changes `CDHash` on rebuild and is suitable only for local development.
+- **Windows (`windows-native-keyring-store`):** Uses Windows Credential Manager scoped to the current user profile (DPAPI-backed).
+- **Linux (`zbus-secret-service-keyring-store`):** Uses D-Bus Secret Service (no `linux-keyutils` fallback is enabled under the default `v1` feature). Under the same UID, process isolation is weaker than Apple Keychain ACLs and depends on the desktop keyring daemon configuration; in environments without a running Secret Service daemon, initialization fails closed (`NoDefaultStore` → `KeyStoreError::Unavailable`) with no plaintext fallback.
 
 ### 3. Encrypted Backup and Key Recovery Procedure
 - Users can create passphrase-protected encrypted backups from **Configurações → Backup** (`create_encrypted_backup`, minimum 12-character recovery passphrase held in `Zeroizing<String>` and never logged or persisted).

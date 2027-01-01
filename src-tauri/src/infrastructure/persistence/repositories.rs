@@ -23,7 +23,9 @@ use crate::{
         time::{format_utc_rfc3339, now_utc},
         value_objects::ProgressPercentage,
     },
-    infrastructure::persistence::encrypted_sqlite::export_encrypted_sqlite_snapshot,
+    infrastructure::persistence::encrypted_sqlite::{
+        ensure_private_directory, export_encrypted_sqlite_snapshot,
+    },
 };
 
 const HEALTH_CACHE_TTL: Duration = Duration::from_secs(300);
@@ -544,16 +546,8 @@ impl BackupRepository for SqliteBackupRepository {
         passphrase: &str,
         completed_at: &str,
     ) -> Result<BackupRecord, ApplicationError> {
-        if self.backups_dir.exists()
-            && std::fs::symlink_metadata(&self.backups_dir)
-                .map_err(|error| ApplicationError::Repository(error.to_string()))?
-                .file_type()
-                .is_symlink()
-        {
-            return Err(ApplicationError::Repository(
-                "backup directory cannot be a symlink".into(),
-            ));
-        }
+        ensure_private_directory(&self.backups_dir)
+            .map_err(|error| ApplicationError::Repository(error.to_string()))?;
 
         let backup_id = uuid::Uuid::new_v4().to_string();
         let short_id = &backup_id[..8];
