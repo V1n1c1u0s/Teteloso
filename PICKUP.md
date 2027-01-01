@@ -1,10 +1,12 @@
 # Session Pickup — teteloso
 
 ## Current Status
-- **Active Branch:** `docs/sync-consistency-and-references` (branched off `main` @ `2ec3086` after PR #38 merged `fix/security-hardening-p2-backup`).
-- **Phase:** Documentation consistency sweep — added `PLANNING/adr/README.md` index and versioned `PLANNING/RELEASE.md` signing/verification guide, reconciled stale `data/processed/` and historical ADR risk notes, updated `scorecard-template.md`, `AGENTS.md`, `teteloso-architect.md`, `DEPENDENCIES.md`, and `README.md`. Ready for review, commit, and PR merge.
+- **Active Branch:** `refactor/unify-ui-font-inter` (branched off `main` @ `02ebe22` after PR #39 merged `docs/sync-consistency-and-references`).
+- **Phase:** Unified Dashboard typography to offline-bundled `@fontsource/inter` (`--font-ui`), matching the rest of the application, and removed the unused `@fontsource/barlow-condensed` dependency. Ready for review, commit, and PR merge.
 
 ## Recently Completed
+- **`refactor/unify-ui-font-inter`:** Removed `@fontsource/barlow-condensed` imports (`src/app/layout.tsx`), `--font-display` overrides (`src/app/styles.css`, including `.view-dashboard` sidebar/heading font overrides), and the unused `@fontsource/barlow-condensed` npm package; unified all Dashboard and system-status typography onto `@fontsource/inter` (`--font-ui`), and synced `teteloso-architect.md`, `DEPENDENCIES.md`, `PICKUP.md`, and `PLANNING/CHANGELOG.md`.
+- **PR #39 (`docs/sync-consistency-and-references`):** Added ADR index (`PLANNING/adr/README.md`) and versioned credential-free release/signing guide (`PLANNING/RELEASE.md`); reconciled stale `data/processed/` mentions and historical ADR risk notes (`0001`, `0002`, `0003`, `0006`, `0007`); expanded `scorecard-template.md`, `AGENTS.md`, `teteloso-architect.md`, `DEPENDENCIES.md`, and `README.md`.
 - **PR #38 (`fix/security-hardening-p2-backup` — Task 10 P2: `SEC-04`, `SEC-05`):** Added shared Rust/TS recovery passphrase validation (`validate_backup_passphrase` + `src/domain/backup-passphrase.ts`: 12–128 Unicode scalars, no leading/trailing whitespace or control chars, >= 6 distinct chars, >= 4 words or >= 2 classes), 60s backup cooldown (`BACKUP_RATE_LIMITED`), 5s test-notification cooldown (`NOTIFICATION_RATE_LIMITED`), automatic pruning beyond the 10 most recent encrypted backups (`MAX_RETAINED_BACKUPS = 10`), automatic post-migration `.pre-vN.sqlite3.bak` cleanup on a subsequent healthy open (`PRAGMA quick_check == "ok"`, symlink-safe), SQLCipher 4 KDF iteration test (`>= 256_000`), updated Settings → Backup/Privacidade copy and `ADR 0009`, and tracked transitive `zbus` version consolidation debt (`evals/scorecards/2026-12-31-security-hardening-p2-backup.md`).
 - **PR #37 (`fix/security-hardening-pre-release` — Task 10 audit + P1/P2 hardening):** Added `prompts/tasks/10-security-audit-pre-release.md` and `evals/scorecards/2026-12-31-task-10-security-audit.md`, closed `SEC-02`, `SEC-03`, `SEC-06`, `SEC-07`–`SEC-11`, and updated `zbus`/`zbus_macros` `5.19.2` → `5.19.3` for `RUSTSEC-2026-0752`.
 - **PR #36 (`refactor/persistent-app-shell-layout`):** Created `src/presentation/components/app-data-provider.tsx` (`AppDataProvider` + `useAppData()` + root theme/preference boot), moved `AppShell` into `src/app/layout.tsx` with `usePathname()` and hydration-safe clock state, removed duplicated `<AppShell>` wrappers and per-screen fetch/subscription boilerplate across `Dashboard`, `TasksPage`, and `SecondaryScreenPage`, added `.workspace-loading-state`, and verified Biome lint, `tsc --noEmit`, Vitest, `next build`, and Playwright E2E tests.
@@ -19,6 +21,6 @@
 - **Repository media footprint:** Historical Playwright visual-audit PNG traces (`evals/traces/task-5/`, `task-9/`, ~14 MB) remain committed for reference comparison; consider moving future visual captures to CI artifacts or Git LFS.
 
 ## Immediate Next Steps
-1. Review, commit, push, and merge `docs/sync-consistency-and-references` into `main` via PR.
+1. Review, commit, push, and merge `refactor/unify-ui-font-inter` into `main` via PR.
 2. Execute the pre-`v0.1.0` checklist in `PLANNING/RELEASE.md`: existing `v5` → `v6` encrypted DB smoke test (`cargo tauri dev` & `cargo tauri build`), Linux/Windows OS keyring smoke tests, and macOS Developer ID signing/notarization (`SEC-01`), then tag `v0.1.0`.
 3. Periodically review `cargo tree --manifest-path src-tauri/Cargo.toml -i zbus` to collapse duplicate `zbus 5.x` + `6.x` into a single modern stable version once upstream crates upgrade.

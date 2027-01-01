@@ -11,7 +11,7 @@
 
 ## Application Stack (Tauri 2 + Rust + Next.js)
 - **Next.js (`^16.5`) & React (`^19.3`) & TypeScript (`^7.1`, `strict: true`)** — Static-exported desktop UI (`pt-BR`), typed DTOs, and component layer (`src/`).
-- **Bundled UI Fonts** — `@fontsource/inter` (primary UI font) and `@fontsource/barlow-condensed` (Dashboard display accents); zero runtime font CDN required.
+- **Bundled UI Font** — `@fontsource/inter` (unified UI font across all screens, including Dashboard); zero runtime font CDN required.
 - **UI Iconography** — `lucide-react` for consistent vector UI icons.
 - **Playwright (`@playwright/test`)** — Development-only browser screenshots and E2E flows (`npm --prefix src run test:e2e`); install Chromium with `cd src && npx playwright install chromium`.
 - **Biome (`@biomejs/biome`)** — Fast frontend linter configured in `src/biome.json` (`npm --prefix src run lint`) and enforced in CI.
