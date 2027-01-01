@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Local-first productivity dashboard"
 authors = ["teteloso"]
 edition = "2021"
+publish = false
 
 [lib]
 name = "teteloso_lib"
