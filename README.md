@@ -31,7 +31,7 @@ teteloso is a desktop-first productivity app designed around a clear, at-a-glanc
 
 - **Six integrated views** — Dashboard, Tarefas, Agenda, Notificações, Relatórios, and Configurações in a dark sci-fi `pt-BR` interface.
 - **Fast navigation** with global task search using <kbd>Ctrl</kbd> + <kbd>K</kbd>.
-- **Local-first encrypted persistence** via Rust/Tauri, SQLCipher-backed SQLite (`v1`–`v4`), OS keyring key management, and strict debug/release storage isolation.
+- **Local-first encrypted persistence** via Rust/Tauri, SQLCipher-backed SQLite (`v1`–`v6`), OS keyring key management, fail-closed schema downgrade guards, passphrase-protected encrypted backups, and strict debug/release storage isolation.
 - **Native desktop notifications & background mode** — scheduled task/calendar reminders, rich macOS banners via `UNUserNotificationCenter`, Menu Bar tray icon, and `Cmd+Q` hide-from-Dock background execution.
 
 > **Runtime modes:** In desktop mode (`cargo tauri dev` / `cargo tauri build`), all tasks, calendar events, notifications, and preferences persist in an encrypted local SQLite database. Running Next.js standalone in a browser (`npm --prefix src run dev`) automatically falls back to a seeded in-memory gateway for UI development and E2E testing.
@@ -106,10 +106,12 @@ The static export is written to `src/out/`.
 Run these from the repository root:
 
 ```sh
+npm --prefix src run lint
 npm --prefix src run typecheck
 npm --prefix src test
 npm --prefix src run build
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
