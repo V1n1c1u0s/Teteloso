@@ -23,7 +23,7 @@ Respect and maintain the repository's progressive-disclosure layout:
 ## Visual Identity Tokens (Dark Sci-Fi / Cyberpunk Clean)
 - **Backgrounds:** Deep navy/petroleum (`#040B16` to `#0A192F`) with dark translucent cards.
 - **Accents & Borders:** Thin luminous cyan borders (`#00E5FF`) and electric-blue primary CTAs (`#0ea5e9` → `#0284c7`).
-- **Typography:** Offline-bundled `@fontsource/inter` as the primary UI font and `@fontsource/barlow-condensed` for Dashboard display accents; zero external font CDNs.
+- **Typography:** Offline-bundled `@fontsource/inter` (`--font-ui`) unified across all views including the Dashboard; zero external font CDNs.
 - **Semantic Status Colors:**
   - Neon green: `Concluídas` (Completed)
   - Blue: `Em Andamento` (In Progress)

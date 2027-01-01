@@ -313,14 +313,23 @@ test("persistent AppShell keeps sidebar and brand images mounted across route na
   ] as const) {
     await nav.getByRole("link", { name: label, exact: true }).click();
     await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
-    const sameNodes = await page.evaluate(() => {
+    const check = await page.evaluate(() => {
       const win = window as unknown as Record<string, Element | null>;
-      return (
-        win.__persistedSidebar === document.querySelector(".sidebar")
-        && win.__persistedLockupImg === document.querySelector(".brand-lockup img")
-        && win.__persistedAvatarImg === document.querySelector(".profile-avatar img")
-      );
+      const h1 = document.querySelector(".view-heading h1");
+      const navLink = document.querySelector(".nav-link");
+      return {
+        sameNodes:
+          win.__persistedSidebar === document.querySelector(".sidebar")
+          && win.__persistedLockupImg === document.querySelector(".brand-lockup img")
+          && win.__persistedAvatarImg === document.querySelector(".profile-avatar img"),
+        headingFont: h1 ? getComputedStyle(h1).fontFamily : "",
+        navFont: navLink ? getComputedStyle(navLink).fontFamily : "",
+      };
     });
-    expect(sameNodes, `Sidebar or brand images remounted when navigating to ${label}`).toBe(true);
+    expect(check.sameNodes, `Sidebar or brand images remounted when navigating to ${label}`).toBe(true);
+    expect(check.headingFont, `Expected Inter on ${label} heading`).toContain("Inter");
+    expect(check.headingFont).not.toContain("Barlow");
+    expect(check.navFont, `Expected Inter on ${label} sidebar nav`).toContain("Inter");
+    expect(check.navFont).not.toContain("Barlow");
   }
 });
