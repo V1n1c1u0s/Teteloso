@@ -15,6 +15,7 @@ Record only directly executed commands and verified outputs. Mark any unexecuted
 | Rust clippy | `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | `<Pass / Fail / UNVERIFIED>` |
 | Rust tests | `cargo test --manifest-path src-tauri/Cargo.toml` | `<N passed, M ignored / UNVERIFIED>` |
 | Rust release check | `cargo check --manifest-path src-tauri/Cargo.toml --release` | `<Pass / Fail / UNVERIFIED>` |
+| Rust supply chain (`cargo-deny`) | `cargo deny --manifest-path src-tauri/Cargo.toml --config src-tauri/deny.toml check advisories bans sources` | `<Pass / Fail / UNVERIFIED>` |
 | Frontend lint (Biome) | `npm --prefix src run lint` | `<Pass / Fail / UNVERIFIED>` |
 | TS typecheck | `npm --prefix src run typecheck` | `<Pass / Fail / UNVERIFIED>` |
 | TS unit tests | `npm --prefix src test` | `<N passed / UNVERIFIED>` |

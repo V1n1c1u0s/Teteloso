@@ -11,16 +11,19 @@ use parking_lot::{Mutex, MutexGuard};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::{
-    application::ports::{
-        ApplicationError, BackupRecord, BackupRepository, CalendarEventRepository,
-        NotificationRepository, PreferenceRepository, SystemHealth, SystemHealthProvider,
-        TaskCreationRepository, TaskHistoryEntry, TaskRepository,
+    application::{
+        ports::{
+            ApplicationError, BackupRecord, BackupRepository, CalendarEventRepository,
+            NotificationRepository, PreferenceRepository, SystemHealth, SystemHealthProvider,
+            TaskCreationRepository, TaskHistoryEntry, TaskRepository,
+        },
+        use_cases::check_backup_cooldown,
     },
     domain::{
         calendar_event::CalendarEvent,
         notification::{Notification, Severity},
         task::{Task, TaskPriority, TaskStatus},
-        time::{format_utc_rfc3339, now_utc},
+        time::{format_utc_rfc3339, now_utc, parse_timestamp_utc},
         value_objects::ProgressPercentage,
     },
     infrastructure::persistence::encrypted_sqlite::{
@@ -558,6 +561,12 @@ impl BackupRepository for SqliteBackupRepository {
         passphrase: &str,
         completed_at: &str,
     ) -> Result<BackupRecord, ApplicationError> {
+        let connection = lock_connection(&self.connection)?;
+        if let Some(now) = parse_timestamp_utc(completed_at) {
+            let last_completed = last_completed_backup_at_on(&connection)?;
+            check_backup_cooldown(last_completed.as_deref(), now)?;
+        }
+
         ensure_private_directory(&self.backups_dir)
             .map_err(|error| ApplicationError::Repository(error.to_string()))?;
 
@@ -570,7 +579,6 @@ impl BackupRepository for SqliteBackupRepository {
         let file_name = format!("teteloso-backup-{stamp}-{short_id}.sqlite3");
         let destination = self.backups_dir.join(&file_name);
 
-        let connection = lock_connection(&self.connection)?;
         let version: i64 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(repository_error)?;
@@ -600,6 +608,11 @@ impl BackupRepository for SqliteBackupRepository {
             status: "completed".into(),
             file_name,
         })
+    }
+
+    fn last_completed_backup_at(&self) -> Result<Option<String>, ApplicationError> {
+        let connection = lock_connection(&self.connection)?;
+        last_completed_backup_at_on(&connection)
     }
 
     fn list_backups(&self) -> Result<Vec<BackupRecord>, ApplicationError> {
@@ -639,6 +652,19 @@ fn lock_connection(
     connection: &Arc<Mutex<Connection>>,
 ) -> Result<MutexGuard<'_, Connection>, ApplicationError> {
     Ok(connection.lock())
+}
+
+fn last_completed_backup_at_on(
+    connection: &Connection,
+) -> Result<Option<String>, ApplicationError> {
+    connection
+        .query_row(
+            "SELECT completed_at FROM backups WHERE status = 'completed' ORDER BY datetime(completed_at) DESC, rowid DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(repository_error)
 }
 
 /// Removes backup files and database history rows beyond `max_retained`, keeping the most recent
@@ -1312,6 +1338,88 @@ mod tests {
         assert_eq!(retained.len(), 2);
         assert_eq!(retained[0].file_name, third.file_name);
         assert_eq!(retained[1].file_name, second.file_name);
+    }
+
+    #[test]
+    fn enforces_backup_cooldown_atomically_under_concurrent_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("teteloso.sqlite3");
+        let backups_dir = dir.path().join("backups");
+        let db = EncryptedDatabase::open(&db_path, "source-db-key").unwrap();
+        let shared = db.into_shared_connection();
+
+        let repo = SqliteBackupRepository::new(shared, backups_dir);
+        let now = crate::domain::time::parse_timestamp_utc("2026-12-31T10:00:00Z").unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let repo = repo.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    crate::application::use_cases::CreateEncryptedBackup::new(repo)
+                        .execute_at("strong-recovery-passphrase-2026", now)
+                })
+            })
+            .collect();
+
+        let mut successes = 0usize;
+        let mut rate_limited = 0usize;
+        for handle in handles {
+            match handle.join().unwrap() {
+                Ok(_) => successes += 1,
+                Err(ApplicationError::Validation(
+                    crate::domain::value_objects::DomainError::BackupRateLimited { .. },
+                )) => rate_limited += 1,
+                Err(other) => panic!("unexpected backup error: {other}"),
+            }
+        }
+        assert_eq!(successes, 1);
+        assert_eq!(rate_limited, 3);
+    }
+
+    #[test]
+    fn backup_cooldown_is_not_evicted_by_failed_backup_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("teteloso.sqlite3");
+        let backups_dir = dir.path().join("backups");
+        let db = EncryptedDatabase::open(&db_path, "source-db-key").unwrap();
+        let shared = db.into_shared_connection();
+
+        let repo = SqliteBackupRepository::new(shared.clone(), backups_dir);
+        let use_case = crate::application::use_cases::CreateEncryptedBackup::new(repo);
+        let t0 = crate::domain::time::parse_timestamp_utc("2026-12-31T10:00:00Z").unwrap();
+        use_case
+            .execute_at("strong-recovery-passphrase-2026", t0)
+            .unwrap();
+
+        // Insert 12 newer 'failed' rows so the completed row falls outside LIMIT 10 in list_backups.
+        {
+            let conn = shared.lock();
+            for index in 1..=12 {
+                conn.execute(
+                    "INSERT INTO backups (id, completed_at, status, location) VALUES (?1, ?2, 'failed', ?3)",
+                    rusqlite::params![
+                        format!("failed-{index}"),
+                        format!("2026-12-31T10:00:{index:02}Z"),
+                        format!("failed-{index}.sqlite3"),
+                    ],
+                )
+                .unwrap();
+            }
+        }
+
+        let t_soon = crate::domain::time::parse_timestamp_utc("2026-12-31T10:00:30Z").unwrap();
+        let result = use_case.execute_at("strong-recovery-passphrase-2026", t_soon);
+        assert!(matches!(
+            result,
+            Err(ApplicationError::Validation(
+                crate::domain::value_objects::DomainError::BackupRateLimited {
+                    retry_after_seconds: 30
+                }
+            ))
+        ));
     }
 
     #[test]

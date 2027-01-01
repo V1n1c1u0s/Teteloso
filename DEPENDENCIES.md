@@ -2,17 +2,19 @@
 
 ## Required CLI & System Tools
 - **Git** — Version control, GitHub Flow branching, and signed Conventional Commits.
-- **Rust & Cargo (stable, pinned via `rust-toolchain.toml`)** — Desktop backend, domain/application layers, Tauri commands, `rustfmt`, `clippy`, and tests (`src-tauri/`).
+- **Rust & Cargo (stable channel configured via `rust-toolchain.toml`, with `rustfmt` and `clippy`)** — Desktop backend, domain/application layers, Tauri commands, formatting, linting, and tests (`src-tauri/`).
 - **Tauri CLI (`^2`)** — Desktop runtime integration, dev runner, and production bundling (`cargo install tauri-cli --version "^2" --locked`).
-- **Node.js (`>= 22.12.0`, enforced via `src/package.json` `engines.node`) & npm** — Frontend tooling, lockfile installs (`npm --prefix src ci`), and build scripts (`src/`).
-- **Python 3** — Brand asset pipeline (`infra/brand/vectorize-mascot.py`) and SVG validation tests (`evals/tests/test_brand_svg.py`).
+- **Node.js (`>= 24.0.0`, enforced via `src/package.json` `engines.node`; Node 26 Active LTS used in CI) & npm** — Frontend tooling, lockfile installs (`npm --prefix src ci`), and build scripts (`src/`).
+- **Python 3 (`>= 3.10`; Python 3.14 used in CI)** — Brand asset pipeline (`infra/brand/vectorize-mascot.py`) and SVG validation tests (`evals/tests/test_brand_svg.py`).
 - **Inkscape (CLI)** — Brand artwork processing (`data/raw/brand/` -> canonical `public/assets/brand/` & gitignored `src/public/assets/brand/`; intermediate `data/processed/brand/*.svg` files are gitignored).
 - **FFmpeg (CLI)** — Raw mascot decoding and transparent-background extraction for `infra/brand/vectorize-mascot.py`.
 
 ## Application Stack (Tauri 2 + Rust + Next.js)
 - **Next.js (`^16.5`) & React (`^19.3`) & TypeScript (`^7.1`, `strict: true`)** — Static-exported desktop UI (`pt-BR`), typed DTOs, and component layer (`src/`).
+- **Tauri Frontend API (`@tauri-apps/api`, `^2.13`)** — Typed IPC `invoke` gateway (`src/infrastructure/tauri-dashboard-gateway.ts`) and allowlisted desktop event listeners (`src/infrastructure/notifications-events.ts`).
 - **Bundled UI Font** — `@fontsource/inter` (unified UI font across all screens, including Dashboard); zero runtime font CDN required.
 - **UI Iconography** — `lucide-react` for consistent vector UI icons.
+- **Vitest (`vitest` `^5.1` / `vite` `^8.4`)** — Frontend domain and gateway unit tests (`npm --prefix src test`), enforced in CI.
 - **Playwright (`@playwright/test`)** — Development-only browser screenshots and E2E flows (`npm --prefix src run test:e2e`); install Chromium with `cd src && npx playwright install chromium`.
 - **Biome (`@biomejs/biome`)** — Fast frontend linter configured in `src/biome.json` (`npm --prefix src run lint`) and enforced in CI.
 - **sharp** — Build/dev brand asset optimization (`infra/brand/sync-public-assets.mjs` generating 2× Retina `.webp` runtime derivatives on `predev`/`prebuild`, `node infra/brand/build-clean-lockup.mjs` for transparent lockup composition, `node infra/brand/build-app-icons.mjs` for desktop/tray icons) and reference screenshot comparison (`npm --prefix src run compare:references`).

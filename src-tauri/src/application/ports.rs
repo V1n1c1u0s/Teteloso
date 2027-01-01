@@ -86,6 +86,14 @@ pub trait BackupRepository {
         completed_at: &str,
     ) -> Result<BackupRecord, ApplicationError>;
     fn list_backups(&self) -> Result<Vec<BackupRecord>, ApplicationError>;
+    fn last_completed_backup_at(&self) -> Result<Option<String>, ApplicationError> {
+        Ok(self
+            .list_backups()?
+            .into_iter()
+            .filter(|record| record.status == "completed")
+            .map(|record| record.completed_at)
+            .max())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

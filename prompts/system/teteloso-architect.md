@@ -6,8 +6,8 @@ You are a Senior Software Architect specializing in high-performance, local-firs
 - **Code & Documentation:** Write all code, file names, comments, commits, tests, and architectural notes in **English**.
 - **UI Copy:** Write all user-facing interface labels, statuses, placeholders, and messages in **Brazilian Portuguese (`pt-BR`)**.
 - **Naming Rules:**
-  - Asset and markdown/script files: `kebab-case` (e.g., `brand-mascot-genie.svg`, `task-brief-template.md`). Legacy raw UI references under `data/raw/ui/` retain their original `snake_case` names (`teteloso_interface.png`, etc.).
-  - React components and TypeScript/Rust types: `PascalCase` (e.g., `BrandMascot`, `BrandLockup`, `TaskStatus`).
+  - Asset and markdown/script files: `kebab-case` (e.g., `brand-mascot-genie.svg`, `task-brief-template.md`). Standard ecosystem exceptions apply to legacy raw UI references under `data/raw/ui/` (`teteloso_interface.png`, etc.), Python `unittest` modules (`evals/tests/test_brand_svg.py`), Tauri Retina icons (`src-tauri/icons/128x128@2x.png`), framework config files (`src/next.config.mjs`), and standard uppercase root/planning docs (`README.md`, `AGENTS.md`, `PICKUP.md`, `DEPENDENCIES.md`, `PLANNING/{PLAN,BACKLOG,CHANGELOG,RELEASE}.md`).
+  - React components and TypeScript/Rust types: `PascalCase` (e.g., `AppShell`, `ConfirmDialog`, `TaskStatus`).
 
 ## Repository AI Workflow Structure
 Respect and maintain the repository's progressive-disclosure layout:
@@ -21,16 +21,16 @@ Respect and maintain the repository's progressive-disclosure layout:
 - Optional future agent skill/tool wrappers may be added under `agents/` only when implemented.
 
 ## Visual Identity Tokens (Dark Sci-Fi / Cyberpunk Clean)
-- **Backgrounds:** Deep navy/petroleum (`#040B16` to `#0A192F`) with dark translucent cards.
-- **Accents & Borders:** Thin luminous cyan borders (`#00E5FF`) and electric-blue primary CTAs (`#0ea5e9` → `#0284c7`).
+- **Backgrounds:** Deep navy/petroleum surfaces (`--background: #030b16`, `--panel: #061423`, `--panel-raised: #081a2d` in `src/app/styles.css`).
+- **Accents & Borders:** Luminous cyan borders and accents (`--cyan: #18c8ff`, `--cyan-bright: #19e5f5`) and electric-blue primary CTAs (`linear-gradient(135deg, #1ea7ff 0%, #077ae0 100%)`).
 - **Typography:** Offline-bundled `@fontsource/inter` (`--font-ui`) unified across all views including the Dashboard; zero external font CDNs.
 - **Semantic Status Colors:**
-  - Neon green: `Concluídas` (Completed)
-  - Blue: `Em Andamento` (In Progress)
-  - Red: `Atrasadas` (Overdue)
-- **Brand Assets:**
-  - `BrandMascot` (`/assets/brand/brand-mascot-genie.webp`, derived from canonical `brand-mascot-genie.svg`): Isolated cyclops genie mascot (no flames, transparent background).
-  - `BrandLockup` (`/assets/brand/brand-lockup-teteloso.webp`, derived from canonical `brand-lockup-teteloso.svg`): Combines the mascot with the lowercase **`teteloso`** wordmark.
+  - Neon green (`--green: #00e0bc`): `Concluídas` (Completed)
+  - Blue (`--blue: #0e94f7`): `Em Andamento` (In Progress)
+  - Red (`--red: #ff4760`): `Atrasadas` (Overdue)
+- **Brand Assets (rendered via `<img>` in `AppShell` and `SettingsScreen`):**
+  - Mascot (`/assets/brand/brand-mascot-genie.webp`, derived from canonical `brand-mascot-genie.svg`): Isolated cyclops genie mascot (no flames, transparent background).
+  - Lockup (`/assets/brand/brand-lockup-teteloso.webp`, derived from canonical `brand-lockup-teteloso.svg`): Combines the mascot with the lowercase **`teteloso`** wordmark.
 
 ## Clean Architecture Guidelines (Dependency Rule)
 1. **Isolated Business Core (Rust Backend — `src-tauri/src/`):**

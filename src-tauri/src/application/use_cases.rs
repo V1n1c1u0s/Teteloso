@@ -22,6 +22,21 @@ use super::ports::{
 
 pub const BACKUP_COOLDOWN_SECONDS: i64 = 60;
 
+pub fn check_backup_cooldown(
+    last_completed_at: Option<&str>,
+    now: Timestamp,
+) -> Result<(), DomainError> {
+    if let Some(last_completed) = last_completed_at.and_then(parse_timestamp_utc) {
+        let elapsed = now.as_second() - last_completed.as_second();
+        if (0..BACKUP_COOLDOWN_SECONDS).contains(&elapsed) {
+            return Err(DomainError::BackupRateLimited {
+                retry_after_seconds: (BACKUP_COOLDOWN_SECONDS - elapsed) as u64,
+            });
+        }
+    }
+    Ok(())
+}
+
 pub struct CreateEncryptedBackup<B> {
     backups: B,
 }
@@ -38,23 +53,8 @@ impl<B: BackupRepository> CreateEncryptedBackup<B> {
     ) -> Result<BackupRecord, ApplicationError> {
         validate_backup_passphrase(passphrase)?;
 
-        if let Some(last_completed) = self
-            .backups
-            .list_backups()?
-            .into_iter()
-            .filter(|record| record.status == "completed")
-            .filter_map(|record| parse_timestamp_utc(&record.completed_at))
-            .max()
-        {
-            let elapsed = now.as_second() - last_completed.as_second();
-            if (0..BACKUP_COOLDOWN_SECONDS).contains(&elapsed) {
-                return Err(ApplicationError::Validation(
-                    DomainError::BackupRateLimited {
-                        retry_after_seconds: (BACKUP_COOLDOWN_SECONDS - elapsed) as u64,
-                    },
-                ));
-            }
-        }
+        let last_completed = self.backups.last_completed_backup_at()?;
+        check_backup_cooldown(last_completed.as_deref(), now)?;
 
         let completed_at = format_utc_rfc3339(now);
         self.backups

@@ -1,6 +1,6 @@
 # ADR 0006: macOS Menu Bar Background Lifecycle, `Cmd+Q` Dock Hiding, and Transparent Dock Icon
 
-- **Status:** Accepted
+- **Status:** Accepted (Amended 2027-01-01)
 - **Date:** 2026-12-29
 
 ## Context
@@ -18,6 +18,6 @@ Scheduled task and calendar notifications must continue firing even after the us
 - The running Dock and `Cmd+Tab` App Switcher icon matches the transparent, full-size mascot design in both debug and release `.app` builds.
 
 ## Risks / Trade-offs
-- Dynamically attaching `applicationShouldTerminate:` via `objc2::ffi::class_addMethod` relies on `tao`'s `NSApplicationDelegate` not implementing that selector; if a future Tauri/`tao` or AppKit update adds a built-in implementation or changes delegate ownership, `class_addMethod` returns `false` (logged to `stderr` since PR #37 / `SEC-11`) and this hook must be migrated to Tauri's native lifecycle API.
+- Dynamically attaching `applicationShouldTerminate:` via `objc2::ffi::class_addMethod` relies on `tao`'s `NSApplicationDelegate` not implementing that selector; if a future Tauri/`tao` or AppKit update adds a built-in implementation or changes delegate ownership, `class_addMethod` returns `false` (logged to `stderr` since PR #37 / `SEC-11`) and this hook must be migrated to Tauri's native lifecycle API. Both the terminate hook and the `UNUserNotificationCenterDelegate` click callback wrap Rust closures in `std::panic::catch_unwind` to prevent unwinding across Objective-C frames.
 - Returning `NSTerminateCancel` from `applicationShouldTerminate:` without checking macOS logout/restart AppleEvents can block system shutdown unless the user quits from the Menu Bar (known follow-up debt if unattended restarts become an issue).
 - Runtime `NSApplication.setApplicationIconImage` and `NSDockTile.contentView` only apply to the Dock and `Cmd+Tab` switcher while the process is running; Finder, `.dmg` installers, Spotlight, Notification Center, and unlaunched Dock tiles remain subject to macOS `IconServices` `.icns` squircle framing.

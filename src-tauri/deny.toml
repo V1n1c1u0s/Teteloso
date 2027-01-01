@@ -11,10 +11,13 @@ version = 2
 ignore = []
 
 [bans]
-# Tracked debt: collapse duplicate transitive `zbus` (`5.19.x` via tauri-plugin-notification,
-# tauri-plugin-opener, and keyring/secret-service vs. `6.12.x` via notify-rust) into a single
-# modern stable version once upstream crates migrate to `zbus 6` (check with
-# `cargo tree --manifest-path src-tauri/Cargo.toml -i zbus`).
+# Tracked duplicate-version debt:
+# 1. Linux/BSD-only transitive `zbus` (`5.19.x` via tauri-plugin-notification,
+#    tauri-plugin-opener, and keyring/secret-service vs. `6.12.x` via notify-rust) —
+#    collapse onto a single modern stable major once upstream crates migrate to `zbus 6`
+#    (check with `cargo tree --manifest-path src-tauri/Cargo.toml --target all -i zbus`).
+# 2. Intentional direct `parking_lot = "0.13"` (latest stable) alongside transitive
+#    `parking_lot 0.12.x` (via tauri-utils/string_cache and tao) until upstream migrates.
 multiple-versions = "warn"
 wildcards = "deny"
 

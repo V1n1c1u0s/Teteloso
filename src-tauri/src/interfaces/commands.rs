@@ -4,18 +4,22 @@ use zeroize::Zeroizing;
 
 use crate::{
     application::{
-        ports::{NativeNotificationDispatcher, NotificationRepository, PreferenceRepository},
+        ports::{
+            ApplicationError, NativeNotificationDispatcher, NotificationRepository,
+            PreferenceRepository,
+        },
         use_cases::{
             CreateCalendarEvent, CreateEncryptedBackup, CreateTask, DeleteCalendarEvent,
             DeleteNotification, DeleteTask, EvaluateDueNotifications, GetDashboard,
             GetReportsSummary, ListBackups, ListCalendarEvents, ListNotifications, ListTasks,
             MarkAllNotificationsRead, MarkNotificationRead, UpdateCalendarEvent, UpdateTask,
-            UpdateTaskProgress,
+            UpdateTaskProgress, BACKUP_COOLDOWN_SECONDS,
         },
     },
     domain::{
         notification::{Notification, Severity},
         time::format_utc_rfc3339,
+        value_objects::DomainError,
     },
     infrastructure::notifications::native_notifier::TauriNativeNotificationDispatcher,
     interfaces::{
@@ -73,9 +77,17 @@ pub async fn create_encrypted_backup(
     state: State<'_, AppState>,
     passphrase: String,
 ) -> Result<BackupRecordDto, CommandErrorDto> {
+    let secret = Zeroizing::new(passphrase);
     let cloned = state.inner().clone();
+    let backup_guard = cloned.try_acquire_backup_slot().ok_or_else(|| {
+        CommandErrorDto::from_application_error(ApplicationError::Validation(
+            DomainError::BackupRateLimited {
+                retry_after_seconds: BACKUP_COOLDOWN_SECONDS as u64,
+            },
+        ))
+    })?;
     run_db(move || {
-        let secret = Zeroizing::new(passphrase);
+        let _guard = backup_guard;
         let now = cloned.now();
         CreateEncryptedBackup::new(cloned.backup_repository())
             .execute_at(secret.as_str(), now)
