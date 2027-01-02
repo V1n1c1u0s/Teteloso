@@ -15,7 +15,10 @@ pub fn validate_backup_passphrase(passphrase: &str) -> Result<(), DomainError> {
     if passphrase != passphrase.trim() {
         return Err(DomainError::InvalidBackupPassphrase);
     }
-    if passphrase.chars().any(char::is_control) {
+    if passphrase
+        .chars()
+        .any(|ch| ch.is_control() || ch == '\u{FEFF}')
+    {
         return Err(DomainError::InvalidBackupPassphrase);
     }
 
@@ -121,11 +124,14 @@ mod tests {
             "cafe livro nuvem pedra",
             "MinhaSenha2026",
             "😀😀😀😀😀😀aA1!2@",
+            "abcdefghijkⅠ", // Unicode Uppercase (Nl) + lowercase
+            "ABCDEFGHJKLª", // Unicode Lowercase (Lo) + uppercase
+            "cafe\u{00A0}livro\u{2003}nuvem\u{00A0}pedra", // Unicode White_Space separators
         ] {
             assert_eq!(
                 validate_backup_passphrase(valid),
                 Ok(()),
-                "expected valid passphrase: {valid}"
+                "expected valid passphrase: {valid:?}"
             );
         }
 
@@ -135,12 +141,18 @@ mod tests {
             " 1234567890ab",
             "1234567890ab ",
             " 1234567890ab ",
+            "\u{00A0}MinhaSenha2026",
+            "MinhaSenha2026\u{2003}",
+            "\u{FEFF}MinhaSenha2026",
+            "Minha\u{FEFF}Senha2026",
             "aaaaaaaaaaaa",
             "abababababab",
             "123456789012",
             "abcdefghijkl",
+            "abcdefghijkª", // Both are Unicode Lowercase -> only 1 class, < 4 words
             "ab\ncdefgh12345",
             "ab\tcdefgh12345",
+            "😀😀😀😀😀aA1!2",
             too_long.as_str(),
         ] {
             assert_eq!(
